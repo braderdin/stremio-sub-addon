@@ -139624,6 +139624,10 @@
     "title": "The Godfather Part II",
     "year": "1974",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139632,6 +139636,10 @@
     "title": "The Good Liar",
     "year": "2019",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139640,6 +139648,10 @@
     "title": "Russell Brand: Open Secret",
     "year": "2026",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139648,6 +139660,10 @@
     "title": "Tomorrow Never Dies",
     "year": "1997",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139656,6 +139672,10 @@
     "title": "Licence to Kill",
     "year": "1989",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139664,6 +139684,10 @@
     "title": "Daybreakers",
     "year": "2010",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139672,6 +139696,10 @@
     "title": "Bambi",
     "year": "1942",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139680,6 +139708,10 @@
     "title": "Jin-Roh: The Wolf Brigade",
     "year": "1999",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139688,6 +139720,10 @@
     "title": "The Adam Project",
     "year": "2022",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139696,6 +139732,10 @@
     "title": "Lethal Weapon",
     "year": "1987",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139704,6 +139744,10 @@
     "title": "The Living Daylights",
     "year": "1987",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139712,6 +139756,10 @@
     "title": "White Christmas",
     "year": "1954",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139720,6 +139768,10 @@
     "title": "Holidate",
     "year": "2020",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139728,6 +139780,10 @@
     "title": "Serendipity",
     "year": "2001",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139736,6 +139792,10 @@
     "title": "Little Women",
     "year": "1994",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139744,6 +139804,10 @@
     "title": "The Swedish Connection",
     "year": "2026",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139752,6 +139816,10 @@
     "title": "The Young Lions",
     "year": "1958",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
   },
@@ -139760,7 +139828,183 @@
     "title": "Ayla: The Daughter of War",
     "year": "2017",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-11-27 11:59:51"
+  },
+  "tt27419420": {
+    "imdb_id": "tt27419420",
+    "title": "Street Fighter",
+    "year": "2026",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt32213169": {
+    "imdb_id": "tt32213169",
+    "title": "Way of the Warrior Kid",
+    "year": "2026",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt36413910": {
+    "imdb_id": "tt36413910",
+    "title": "The Mosquito Bowl",
+    "year": "2026",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt4481414": {
+    "imdb_id": "tt4481414",
+    "title": "Gifted",
+    "year": "2017",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt48434154": {
+    "imdb_id": "tt48434154",
+    "title": "Primetime Preacher$",
+    "year": "2026",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt0085334": {
+    "imdb_id": "tt0085334",
+    "title": "A Christmas Story",
+    "year": "1983",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt0116778": {
+    "imdb_id": "tt0116778",
+    "title": "Kingpin",
+    "year": "1996",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt1430607": {
+    "imdb_id": "tt1430607",
+    "title": "Arthur Christmas",
+    "year": "2011",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt3011894": {
+    "imdb_id": "tt3011894",
+    "title": "Wild Tales",
+    "year": "2014",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt20215234": {
+    "imdb_id": "tt20215234",
+    "title": "Conclave",
+    "year": "2024",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt0044079": {
+    "imdb_id": "tt0044079",
+    "title": "Strangers on a Train",
+    "year": "1951",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt2937898": {
+    "imdb_id": "tt2937898",
+    "title": "A Most Violent Year",
+    "year": "2015",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt36454258": {
+    "imdb_id": "tt36454258",
+    "title": "A Wisconsin Christmas Pie",
+    "year": "2025",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt11057644": {
+    "imdb_id": "tt11057644",
+    "title": "The Christmas Chronicles: Part Two",
+    "year": "2020",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt0120632": {
+    "imdb_id": "tt0120632",
+    "title": "City of Angels",
+    "year": "1998",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt0038109": {
+    "imdb_id": "tt0038109",
+    "title": "Spellbound",
+    "year": "1945",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt11540284": {
+    "imdb_id": "tt11540284",
+    "title": "8-Bit Christmas",
+    "year": "2021",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt0426931": {
+    "imdb_id": "tt0426931",
+    "title": "August Rush",
+    "year": "2007",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt0445990": {
+    "imdb_id": "tt0445990",
+    "title": "Invincible",
+    "year": "2006",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt34386754": {
+    "imdb_id": "tt34386754",
+    "title": "Once Upon a Time in the Middle East",
+    "year": "2026",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2026-11-29 11:45:10"
+  },
+  "tt11041332:0:2": {
+    "imdb_id": "tt11041332:0:2",
+    "series_id": "tt11041332",
+    "title": "Yellowjackets",
+    "episode_title": "We Didn't Eat The Baby | Yellowjackets: Homecoming",
+    "season": 0,
+    "episode": 2,
+    "year": "2021",
+    "type": "series",
+    "source": "cinemeta_episode_meta",
+    "added_at": "2026-11-29 11:45:10"
   }
 }
