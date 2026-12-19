@@ -1,3 +1,5 @@
+import urllib.parse
+from contextlib import nullcontext
 import os
 import sys
 import time
@@ -24,6 +26,7 @@ from camoufox.sync_api import Camoufox
 
 # Pengurus Sesi Redis & Bahasa en-US (V6)
 b2_session = importlib.import_module("b2_redis_session_v6")
+b2_advisor = importlib.import_module("b2_vlm_llm_advisor_v6")
 FORCED_BROWSER_LOCALE = b2_session.FORCED_BROWSER_LOCALE
 
 # Import modul tetapan & emel
@@ -39,10 +42,10 @@ except ModuleNotFoundError:
 
 # Import langkah-langkah kerja (Step 1 versi V6, Step 2-5 versi sedia ada)
 step01 = importlib.import_module("02_b2_step01_signup_v6")
-step02 = importlib.import_module("02_b2_step02_setup")
-step03 = importlib.import_module("02_b2_step03_login_2fa")
-step04 = importlib.import_module("02_b2_step04_bucket_cors")
-step05 = importlib.import_module("02_b2_step05_app_keys")
+step02 = importlib.import_module("02_b2_step02_setup_v6")
+step03 = importlib.import_module("02_b2_step03_login_2fa_v6")
+step04 = importlib.import_module("02_b2_step04_bucket_cors_v6")
+step05 = importlib.import_module("02_b2_step05_app_keys_v6")
 
 
 # -------------------------------------------------------------
@@ -151,73 +154,177 @@ def dump_page_diagnostics(page, acc_idx: int):
 
 
 # -------------------------------------------------------------
+from playwright.sync_api import sync_playwright
+
+EDGE_LINUX_BINARY = Path("/usr/bin/microsoft-edge")
+EDGE_LINUX_PROFILE = TEMP_DIR / "linux_edge_profile_v6"
+
+
+COOKIE_GUARD_INIT_JS = '\n(() => {\n  if (window.__b2CookieGuardInstalled) return;\n  window.__b2CookieGuardInstalled = true;\n  const dismissCookieBanner = () => {\n    try {\n      const btn = document.querySelector(\n        \'#onetrust-accept-btn-handler, button.onetrust-close-btn-handler, #onetrust-banner-sdk button[aria-label="Close"]\'\n      );\n      if (btn && btn.offsetParent !== null) {\n        btn.click();\n      }\n    } catch (_) {}\n  };\n  if (document.readyState === \'loading\') {\n    document.addEventListener(\'DOMContentLoaded\', dismissCookieBanner, { once: true });\n  } else {\n    dismissCookieBanner();\n  }\n  const obs = new MutationObserver(() => dismissCookieBanner());\n  const startObs = () => {\n    if (document.body) {\n      obs.observe(document.body, { childList: true, subtree: true });\n      dismissCookieBanner();\n    } else {\n      setTimeout(startObs, 100);\n    }\n  };\n  startObs();\n})();\n'
+
+
+def _attach_auto_cookie_guard(context) -> None:
+    """Memasang pemerhati automatik penutup banner kuki pada setiap tab & pertukaran halaman."""
+    try:
+        context.add_init_script(COOKIE_GUARD_INIT_JS)
+    except Exception:
+        pass
+
+    def _bind_page_events(pg):
+        def _quick_dismiss(*_args):
+            try:
+                pg.evaluate("""() => {
+                    const btn = document.querySelector(
+                        '#onetrust-accept-btn-handler, button.onetrust-close-btn-handler, #onetrust-banner-sdk button[aria-label="Close"]'
+                    );
+                    if (btn && btn.offsetParent !== null) btn.click();
+                }""")
+            except Exception:
+                pass
+        try:
+            pg.on("load", _quick_dismiss)
+            pg.on("framenavigated", _quick_dismiss)
+        except Exception:
+            pass
+
+    for existing_pg in getattr(context, "pages", []):
+        _bind_page_events(existing_pg)
+    try:
+        context.on("page", _bind_page_events)
+    except Exception:
+        pass
+
+
+def _launch_real_windows_edge(port: int = 9222):
+    """Melancarkan Microsoft Edge asli dalam WSL2 (960x600) menggunakan pipe Playwright terus."""
+    if not EDGE_LINUX_BINARY.exists():
+        raise FileNotFoundError(f"Binari Microsoft Edge tidak ditemui: {EDGE_LINUX_BINARY}")
+
+    EDGE_LINUX_PROFILE.mkdir(parents=True, exist_ok=True)
+    pw = sync_playwright().start()
+    context = pw.chromium.launch_persistent_context(
+        user_data_dir=str(EDGE_LINUX_PROFILE),
+        executable_path=str(EDGE_LINUX_BINARY),
+        headless=False,
+        viewport={"width": 960, "height": 600},
+        locale=FORCED_BROWSER_LOCALE,
+        ignore_default_args=["--enable-automation"],
+        args=[
+            "--no-sandbox",
+            "--disable-blink-features=AutomationControlled",
+            "--window-size=960,600",
+            "--window-position=40,40",
+            "--lang=en-US",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-sync",
+            "--hide-crash-restore-bubble",
+            "--disable-save-password-bubble",
+        ],
+    )
+    _attach_auto_cookie_guard(context)
+    page = context.pages[0] if context.pages else context.new_page()
+    browser = context.browser
+    print("[✓] [REAL EDGE V6] Pelayar Microsoft Edge asli (960x600, WSL2) + Auto Cookie Guard bersedia!")
+    return pw, browser, context, page, None
+
+
+def _inspect_edge_logged_in_email(context) -> str:
+    """Membaca emel akaun aktif daripada kuki sesi Backblaze ('bz_sso' / 'bzsignedin') dalam Edge."""
+    try:
+        cookies = context.cookies(["https://secure.backblaze.com", "https://www.backblaze.com"])
+        cookie_map = {c.get("name"): c.get("value") for c in cookies}
+        if str(cookie_map.get("bzsignedin") or "").lower() != "true" and not cookie_map.get("bz_acct_auth"):
+            return ""
+        raw_sso = cookie_map.get("bz_sso") or ""
+        if raw_sso:
+            decoded = urllib.parse.unquote(raw_sso)
+            sso_obj = json.loads(decoded)
+            return str(sso_obj.get("email") or "").strip().lower()
+    except Exception:
+        pass
+    return ""
+
+
+def _smart_logout_previous_account(context, page, prev_email: str) -> None:
+    """Melog keluar akaun lama dalam Edge secara bersih sebelum mendaftar akaun baharu."""
+    print(f"[*] [AUTO LOGOUT V6] Mengesan sesi akaun sebelumnya ({prev_email}). Melog keluar dahulu...")
+    try:
+        page.goto("https://secure.backblaze.com/signout.htm", wait_until="domcontentloaded", timeout=20000)
+        time.sleep(random.uniform(1.0, 2.0))
+    except Exception:
+        pass
+
+    # Tapis keluar kuki identiti sesi lama (bz_*, JSESSIONID) sambil mengekalkan kuki WAF Cloudflare & OneTrust
+    try:
+        all_cookies = context.cookies()
+        preserved = []
+        session_prefixes = ("bz_", "bzsignedin", "JSESSIONID")
+        for c in all_cookies:
+            cname = str(c.get("name") or "")
+            if any(cname == p or cname.startswith(p) for p in session_prefixes):
+                continue
+            preserved.append(c)
+        context.clear_cookies()
+        if preserved:
+            context.add_cookies(preserved)
+        print(f"[✓] [AUTO LOGOUT V6] Sesi '{prev_email}' dibersihkan ({len(preserved)} kuki WAF dikekalkan).")
+    except Exception as e:
+        print(f"[!] Info pembersihan kuki sesi lama: {e}")
+
+
 # Aliran Utama Pengendali Akaun (process_b2_account - V6)
 # -------------------------------------------------------------
-def process_b2_account(acc_data: dict) -> dict:
+def process_b2_account(acc_data: dict, active_page=None, active_context=None) -> dict:
     target_email = acc_data["email"]
     bucket_name = acc_data["bucket_name"]
     key_name = acc_data["key_name"]
     acc_idx = acc_data["index"]
 
-    saved_state = b2_session.load_b2_session_from_redis()
-
-    with Camoufox(
-        headless=False,
-        os="windows",
-        geoip=True,
-        locale=FORCED_BROWSER_LOCALE,
-        humanize=True,
-        block_webrtc=True,
-        i_know_what_im_doing=True,
-    ) as browser:
-        context_kwargs = {
-            "locale": FORCED_BROWSER_LOCALE,
-            "extra_http_headers": {"Accept-Language": "en-US,en;q=0.9"},
-        }
-        if saved_state:
-            context_kwargs["storage_state"] = saved_state
-
-        context = browser.new_context(**context_kwargs)
-        b2_session.inject_b2_session_scripts(context, saved_state)
-        page = context.new_page()
-
+    pw, browser, context, page, edge_proc = _launch_real_windows_edge(port=9222)
+    with nullcontext(browser):
         try:
             # -------------------------------------------------------------
-            # [V6: SEMAK KUKI LAMA & AUTO LOG OUT SEBELUM PENDAFTARAN BAHARU]
+            # [REAL EDGE V6: PROFIL EDGE TULEN TANPA SUNTIKAN KUKI SILANG-ENJIN]
             # -------------------------------------------------------------
-            if saved_state:
-                b2_session.ensure_logged_out_before_signup(page, context, human_delay)
+            print("[✓] [REAL EDGE V6] Menggunakan cap jari TLS/HTTP2 Microsoft Edge tulen (960x600).")
 
             # -------------------------------------------------------------
-            # LOGIK RESUME PINTAR (Jika akaun sudah dicipta sebelum ini)
+            # LOGIK SESI KUKI EDGE PINTAR:
+            # 1) Jika kuki Edge sudah sah 2FA untuk target_email -> Terus ke Bucket!
+            # 2) Jika kuki Edge milik akaun lain -> Log keluar dahulu secara automatik!
             # -------------------------------------------------------------
-            page.goto("https://secure.backblaze.com/user_signin.htm", wait_until="load", timeout=25000)
-            human_delay(1.5, 5.5)
+            skip_to_bucket = False
+            logged_in_email = _inspect_edge_logged_in_email(context)
 
-            email_field = page.locator('#email-field, input[name="email-field"]').first
-            is_existing_account = False
+            if logged_in_email and logged_in_email == target_email.lower():
+                print(f"[✓] [SESI EDGE AKTIF] Kuki Edge untuk '{target_email}' sudah melepasi 2FA! Terus ke Bucket...")
+                page.goto("https://secure.backblaze.com/b2_buckets.htm", wait_until="domcontentloaded", timeout=25000)
+                time.sleep(random.uniform(1.0, 2.0))
+                if "b2_buckets.htm" in str(page.url or "").lower():
+                    skip_to_bucket = True
+            elif logged_in_email and logged_in_email != target_email.lower():
+                _smart_logout_previous_account(context, page, logged_in_email)
 
-            if acc_idx == 1 and email_field.is_visible():
-                print(f"[✓] Mengesan Akaun 1 ({target_email}) telah wujud. Melangkau Langkah 1 & 2...")
-                is_existing_account = True
-
-            if not is_existing_account:
-                # LANGKAH 1 (V6): Papar emel & pantau pautan pengaktifan semasa di laman tunggu
+            if not skip_to_bucket:
+                # LANGKAH 1 (V6): Pantau pautan pengaktifan baharu di Gmail
                 activation_link = step01.run_step01(
                     page, target_email, email_handler, human_delay, human_type, resolve_cloudflare_turnstile
                 )
 
                 # LANGKAH 2: Kata Laluan, Region US West & Persetujuan Terma
                 print("\n---> [LANGKAH 2] Konfigurasi Kata Laluan & Wilayah...")
-                step02.run_step02(
+                active_tab = step02.run_step02(
                     page, activation_link, B2_PASSWORD, human_delay, human_type, resolve_cloudflare_turnstile
                 )
+                if active_tab is not None:
+                    page = active_tab
 
-            # LANGKAH 3: Log Masuk & Kod 2FA
-            print("\n---> [LANGKAH 3] Log Masuk & Kod Pengesahan 2FA...")
-            step03.run_step03(
-                page, target_email, B2_PASSWORD, email_handler, human_delay, human_type, resolve_cloudflare_turnstile
-            )
+                # LANGKAH 3: Log Masuk & Kod 2FA (jika belum auto-login ke dashboard)
+                print("\n---> [LANGKAH 3] Log Masuk & Kod Pengesahan 2FA...")
+                step03.run_step03(
+                    page, target_email, B2_PASSWORD, email_handler, human_delay, human_type, resolve_cloudflare_turnstile
+                )
 
             # -------------------------------------------------------------
             # [V6: SIMPAN KUKI & DATA PELAYAR KEKAL SELEPAS LOGIN & 2FA]
@@ -267,8 +374,16 @@ def process_b2_account(acc_data: dict) -> dict:
 
         finally:
             try:
-                page.close()
                 context.close()
+            except Exception:
+                pass
+            try:
+                if browser:
+                    browser.close()
+            except Exception:
+                pass
+            try:
+                pw.stop()
             except Exception:
                 pass
 

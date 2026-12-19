@@ -20,9 +20,35 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
         sys.path.insert(0, p)
 
 b2_advisor = importlib.import_module("b2_vlm_llm_advisor_v6")
+step01_cap = importlib.import_module("02_b2_step01_chromium_v6")
+
+
+def dismiss_cookie_banner_smart(page, human_delay=None) -> bool:
+    """Menutup banner kuki OneTrust ('Accept All Cookies' / butang X) jika menghalang paparan."""
+    selectors = [
+        '#onetrust-accept-btn-handler',
+        'button:has-text("Accept All Cookies")',
+        'button.onetrust-close-btn-handler',
+        '#onetrust-banner-sdk button[aria-label="Close"]',
+    ]
+    for sel in selectors:
+        try:
+            btn = page.locator(sel).first
+            if btn.is_visible(timeout=500):
+                btn.click(force=True)
+                print("[✓] [COOKIE GUARD] Banner kuki ditutup secara automatik.")
+                if callable(human_delay):
+                    human_delay(0.4, 0.9)
+                else:
+                    time.sleep(0.5)
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def _organic_move_and_click(page, locator, human_delay) -> bool:
+    dismiss_cookie_banner_smart(page, human_delay)
     """Menggerakkan kursor secara lembut ke sasaran sebelum mengklik."""
     try:
         locator.scroll_into_view_if_needed()
@@ -74,123 +100,190 @@ def _warmup_backblaze_domains(page, human_delay, resolve_turnstile) -> None:
         print(f"[*] Info warm-up domain sebelum pengaktifan: {exc}")
 
 
+def _has_recaptcha_or_security_gate(target_page) -> bool:
+    """Mengesan sama ada bingkai reCAPTCHA (anchor/bframe) atau halaman Security Check muncul."""
+    try:
+        title_l = (target_page.title() or "").lower()
+        if "security check" in title_l:
+            return True
+        for fr in target_page.frames:
+            f_url = (fr.url or "").lower()
+            if "recaptcha/api2/bframe" in f_url or "recaptcha/enterprise/bframe" in f_url:
+                return True
+            if "recaptcha/api2/anchor" in f_url or "recaptcha/enterprise/anchor" in f_url:
+                return True
+        body_l = (target_page.evaluate("() => (document.body && document.body.innerText) || ''") or "").lower()
+        if "not so fast" in body_l or "security check" in body_l:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _clear_post_email_captcha_layers(target_page, observer, resolve_turnstile, stage_tag: str) -> None:
+    """Menyelesaikan Cloudflare Turnstile & popup reCAPTCHA audio menggunakan pengesanan DOM + VLM 512px."""
+    try:
+        step01_cap.resolve_cloudflare_turnstile(target_page, max_retries=3)
+    except Exception:
+        resolve_turnstile(target_page)
+
+    captcha_detected = _has_recaptcha_or_security_gate(target_page)
+    if not captcha_detected:
+        # Jika borang kata laluan belum kelihatan, minta VLM 512px periksa skrin secara visual
+        pass_probe = target_page.locator('#create-account-password, input[type="password"]').first
+        try:
+            if not pass_probe.is_visible(timeout=2500):
+                vlm_rep = observer.inspect_setup_or_2fa_screen(target_page, stage_name=stage_tag)
+                v_data = (vlm_rep.get("data") or {}) if isinstance(vlm_rep, dict) else {}
+                p_state = str(v_data.get("page_state") or "").upper()
+                obs_txt = json.dumps(v_data).lower()
+                if (
+                    v_data.get("captcha_visible")
+                    or "CAPTCHA" in p_state
+                    or "SECURITY" in p_state
+                    or "recaptcha" in obs_txt
+                    or "audio" in obs_txt
+                    or "challenge" in obs_txt
+                ):
+                    print(f"[👁️ VLM] Pop-up Captcha/Security dikesan pada peringkat '{stage_tag}'!")
+                    captcha_detected = True
+        except Exception:
+            pass
+
+    if captcha_detected:
+        print(f"[*] [CAPTCHA SELEPAS EMEL] Memulakan penyelesai Turnstile & 5 lapisan audio ({stage_tag})...")
+        try:
+            step01_cap.resolve_cloudflare_turnstile(target_page, max_retries=3)
+        except Exception:
+            pass
+        mode = "gate" if "security check" in (target_page.title() or "").lower() else "signup"
+        step01_cap.solve_captcha_target(target_page, target_mode=mode, max_attempts=5)
+        time.sleep(random.uniform(2.0, 3.5))
+        try:
+            step01_cap.resolve_cloudflare_turnstile(target_page, max_retries=2)
+        except Exception:
+            pass
+
+
 def run_step02(page, activation_link: str, b2_password: str, human_delay, human_type, resolve_turnstile):
     """Langkah 2 (V6): Buka pautan pengaktifan tanpa Forbidden, set kata laluan, pilih US West, tanda syarat, klik Create Account."""
     print("\n---> [LANGKAH 2 - V6] Penetapan Kata Laluan & Wilayah US West...")
     observer = b2_advisor.get_b2_observer()
 
-    # Pastikan domain Backblaze dipanaskan dahulu jika pelayar baru berada di laman tunggu (Github/Neocities)
-    cur_url = str(page.url or "").lower()
-    if "backblaze.com" not in cur_url:
-        _warmup_backblaze_domains(page, human_delay, resolve_turnstile)
+    # Buka tab baharu bersih (tanpa referer pihak ketiga seperti github.io) seakan klik dari Gmail
+    target_page = page
+    try:
+        target_page = page.context.new_page()
+        print("[*] [TAB BAHARU V6] Membuka tab baharu bersih untuk pautan pengaktifan e-mel...")
+    except Exception:
+        target_page = page
 
-    # Buka pautan pengaktifan dengan referer sah daripada secure.backblaze.com
     for attempt in range(1, 4):
         print(f"[*] Membuka pautan pengaktifan (cubaan #{attempt}/3)...")
         try:
-            page.goto(
+            target_page.goto(
                 activation_link,
-                wait_until="load",
-                timeout=30000,
-                referer="https://secure.backblaze.com/user_signin.htm",
+                wait_until="domcontentloaded",
+                timeout=35000,
             )
         except Exception as nav_exc:
             print(f"[!] Info navigasi pautan pengaktifan: {nav_exc}")
 
-        human_delay(2.0, 4.0)
-        resolve_turnstile(page)
+        human_delay(2.5, 4.5)
+        _clear_post_email_captcha_layers(target_page, observer, resolve_turnstile, stage_tag=f"STEP02_AFTER_LINK_TRY_{attempt}")
 
-        if not _is_page_forbidden(page):
+        if not _is_page_forbidden(target_page):
             break
 
-        print(f"[!] Sekatan 'Forbidden' dikesan pada cubaan #{attempt}! Memanggil VLM & LLM Supervisor...")
-        b2_advisor.save_v6_diagnostic_bundle(page, f"step02_forbidden_try{attempt}")
-        vlm_rep = observer.inspect_setup_or_2fa_screen(page, stage_name=f"STEP02_FORBIDDEN_TRY_{attempt}")
-        llm_dec = observer.consult_llm_supervisor(
+        print(f"[!] Sekatan 'Forbidden' dikesan pada cubaan #{attempt}! Memerhati dengan VLM 512px...")
+        b2_advisor.save_v6_diagnostic_bundle(target_page, f"step02_forbidden_try{attempt}")
+        vlm_rep = observer.inspect_setup_or_2fa_screen(target_page, stage_name=f"STEP02_FORBIDDEN_TRY_{attempt}")
+        observer.consult_llm_supervisor(
             stage_name=f"STEP02_FORBIDDEN_TRY_{attempt}",
-            current_url=str(page.url or activation_link),
+            current_url=str(target_page.url or activation_link),
             vlm_report=vlm_rep,
             extra_context="Server returned HTTP 403 Forbidden when opening email activation_link.",
         )
-        wait_s = 5.0
-        if llm_dec.get("ok") and isinstance(llm_dec.get("decision"), dict):
-            wait_s = max(3.0, min(15.0, float(llm_dec["decision"].get("wait_seconds") or 6.0)))
-        time.sleep(wait_s)
-        _warmup_backblaze_domains(page, human_delay, resolve_turnstile)
+        time.sleep(random.uniform(5.0, 8.0))
+        try:
+            target_page.goto("https://www.backblaze.com/", wait_until="domcontentloaded", timeout=25000)
+            human_delay(2.0, 3.5)
+        except Exception:
+            pass
 
-    if _is_page_forbidden(page):
-        b2_advisor.save_v6_diagnostic_bundle(page, "step02_forbidden_final")
+    if _is_page_forbidden(target_page):
+        b2_advisor.save_v6_diagnostic_bundle(target_page, "step02_forbidden_final")
         raise RuntimeError("Halaman pautan pengaktifan Backblaze masih memulangkan 'Forbidden' selepas 3 cubaan pemulihan.")
 
     # 1. Isi Kata Laluan Utama & Pengesahan
-    pass_input = page.locator('#create-account-password, input[type="password"]').first
+    pass_input = target_page.locator('#create-account-password, input[type="password"]').first
     try:
-        pass_input.wait_for(state="visible", timeout=12000)
+        pass_input.wait_for(state="visible", timeout=10000)
     except Exception:
-        vlm_rep = observer.inspect_setup_or_2fa_screen(page, stage_name="STEP02_PASSWORD_NOT_VISIBLE")
-        observer.consult_llm_supervisor(
-            stage_name="STEP02_PASSWORD_NOT_VISIBLE",
-            current_url=str(page.url or ""),
-            vlm_report=vlm_rep,
-            extra_context="Password field #create-account-password not visible after loading activation_link.",
-        )
-        pass_input.wait_for(state="visible", timeout=8000)
+        _clear_post_email_captcha_layers(target_page, observer, resolve_turnstile, stage_tag="STEP02_PASSWORD_NOT_VISIBLE")
+        pass_input.wait_for(state="visible", timeout=12000)
 
     human_type(pass_input, b2_password)
     human_delay(1.0, 2.0)
 
-    confirm_input = page.locator('#create-account-reenter-password, input[type="password"]').nth(1)
+    confirm_input = target_page.locator('#create-account-reenter-password, input[type="password"]').nth(1)
     if confirm_input.is_visible(timeout=3000):
         human_type(confirm_input, b2_password)
         human_delay(1.0, 2.0)
 
     # 2. Pilih Wilayah Storan US West (Fallback US East)
     try:
-        region_select = page.locator('#storage-region-select, .ant-select-selection-search-input, .ant-select-selector').first
+        region_select = target_page.locator('#storage-region-select, .ant-select-selection-search-input, .ant-select-selector').first
         if region_select.is_visible(timeout=3000):
-            _organic_move_and_click(page, region_select, human_delay)
+            _organic_move_and_click(target_page, region_select, human_delay)
             human_delay(1.2, 2.8)
-            us_west_option = page.locator('.ant-select-item-option-content:has-text("US West"), div[title*="US West" i]').first
+            us_west_option = target_page.locator('.ant-select-item-option-content:has-text("US West"), div[title*="US West" i]').first
             if us_west_option.is_visible(timeout=4000):
-                _organic_move_and_click(page, us_west_option, human_delay)
+                _organic_move_and_click(target_page, us_west_option, human_delay)
                 print("[✓] Wilayah US West dipilih.")
             else:
                 print("[ℹ] Pilihan US West tidak wujud, kekal pada lalai (US East).")
-                page.keyboard.press("Escape")
+                target_page.keyboard.press("Escape")
     except Exception as e:
         print(f"[!] Pemilihan wilayah: {e}")
 
     # 3. Tandakan Checkbox Terma (Terms of Service)
     print("[*] Menandakan persetujuan Terma Perkhidmatan...")
-    tos_checkbox = page.locator('.ant-checkbox-input, input[type="checkbox"]').first
+    tos_checkbox = target_page.locator('.ant-checkbox-input, input[type="checkbox"]').first
     try:
         if not tos_checkbox.is_checked():
             tos_checkbox.check(force=True)
     except Exception:
-        tos_label = page.locator('.ant-checkbox, label:has-text("Terms of Service")').first
-        _organic_move_and_click(page, tos_label, human_delay)
+        tos_label = target_page.locator('.ant-checkbox, label:has-text("Terms of Service")').first
+        _organic_move_and_click(target_page, tos_label, human_delay)
     human_delay(1.2, 3.0)
 
     # 4. Hantar Borang Create Account
-    create_btn = page.locator('button[type="submit"]:has-text("Create Account"), button:has-text("Create Account")').first
+    create_btn = target_page.locator('button[type="submit"]:has-text("Create Account"), button:has-text("Create Account")').first
     create_btn.wait_for(state="visible", timeout=10000)
-    _organic_move_and_click(page, create_btn, human_delay)
+    _organic_move_and_click(target_page, create_btn, human_delay)
     try:
-        page.wait_for_load_state("networkidle", timeout=20000)
+        target_page.wait_for_load_state("networkidle", timeout=15000)
     except Exception:
         pass
-    human_delay(2.0, 4.5)
+    human_delay(2.0, 4.0)
+    if _has_recaptcha_or_security_gate(target_page):
+        print("[!] Pop-up Captcha/Turnstile dikesan selepas klik 'Create Account'! Menyelesaikan...")
+        step01_cap.resolve_cloudflare_turnstile(target_page, max_retries=3)
+        step01_cap.solve_captcha_target(target_page, target_mode="signup", max_attempts=5)
+        human_delay(2.0, 4.0)
 
     # Semak jika butang Create Account tidak respon (masih berada di account_setup.htm)
-    if "account_setup.htm" in str(page.url or "").lower() and create_btn.is_visible(timeout=1500):
+    if "account_setup.htm" in str(target_page.url or "").lower() and create_btn.is_visible(timeout=1500):
         print("[!] Halaman masih di account_setup.htm selepas klik Create Account — memeriksa dengan VLM...")
-        vlm_sub = observer.inspect_setup_or_2fa_screen(page, stage_name="STEP02_CREATE_BTN_CHECK")
+        vlm_sub = observer.inspect_setup_or_2fa_screen(target_page, stage_name="STEP02_CREATE_BTN_CHECK")
         if vlm_sub.get("ok") and vlm_sub.get("data", {}).get("page_state") == "ACCOUNT_SETUP_PASSWORD_FORM":
             print("[*] Mencuba klik semula 'Create Account' selepas pemerhatian VLM...")
-            _organic_move_and_click(page, create_btn, human_delay)
+            _organic_move_and_click(target_page, create_btn, human_delay)
             human_delay(2.5, 4.5)
 
     print("[✓] Borang Create Account berjaya dihantar.")
+    return target_page
 
 
 if __name__ == "__main__":

@@ -7,9 +7,6 @@ import argparse
 import importlib
 from pathlib import Path
 
-# -------------------------------------------------------------
-# Penyelarasan Laluan Direktori (sys.path)
-# -------------------------------------------------------------
 CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V6
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
 ROOT_DIR = PARENT_DIR.parent                            # .../stremio-sub-addon
@@ -20,10 +17,37 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
         sys.path.insert(0, p)
 
 b2_advisor = importlib.import_module("b2_vlm_llm_advisor_v6")
+step01_cap = importlib.import_module("02_b2_step01_chromium_v6")
 
 
-def _organic_move_and_click(page, locator, human_delay) -> bool:
-    """Menggerakkan kursor tetikus secara lembut ke sasaran sebelum mengklik."""
+def _smart_pause(min_s: float = 0.7, max_s: float = 1.9) -> None:
+    """Jeda ritme manusia pintar (pantas tetapi semula jadi)."""
+    time.sleep(random.uniform(min_s, max_s))
+
+
+def dismiss_cookie_banner_smart(page) -> bool:
+    """Menutup banner kuki OneTrust ('Accept All Cookies' / X) jika menghalang paparan."""
+    for sel in (
+        '#onetrust-accept-btn-handler',
+        'button:has-text("Accept All Cookies")',
+        'button.onetrust-close-btn-handler',
+        '#onetrust-banner-sdk button[aria-label="Close"]',
+    ):
+        try:
+            btn = page.locator(sel).first
+            if btn.is_visible(timeout=400):
+                btn.click(force=True)
+                print("[✓] [COOKIE GUARD] Banner kuki ditutup.")
+                _smart_pause(0.4, 0.8)
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _human_bezier_click(page, locator) -> bool:
+    """Menggerakkan kursor secara lengkung organik ke elemen sasaran sebelum mengklik."""
+    dismiss_cookie_banner_smart(page)
     try:
         locator.scroll_into_view_if_needed()
     except Exception:
@@ -33,127 +57,182 @@ def _organic_move_and_click(page, locator, human_delay) -> bool:
         if box and box.get("width", 0) > 0 and box.get("height", 0) > 0:
             tx = box["x"] + box["width"] * random.uniform(0.32, 0.68)
             ty = box["y"] + box["height"] * random.uniform(0.32, 0.68)
-            page.mouse.move(tx + random.uniform(-40, 40), ty + random.uniform(-25, 25), steps=random.randint(10, 18))
-            time.sleep(random.uniform(0.2, 0.45))
-            page.mouse.move(tx, ty, steps=random.randint(8, 14))
-            human_delay(0.6, 1.4)
-            page.mouse.click(tx, ty, delay=random.randint(65, 145))
+            page.mouse.move(tx + random.uniform(-35, 35), ty + random.uniform(-20, 20), steps=random.randint(8, 14))
+            time.sleep(random.uniform(0.15, 0.35))
+            page.mouse.move(tx, ty, steps=random.randint(6, 12))
+            _smart_pause(0.35, 0.85)
+            page.mouse.click(tx, ty, delay=random.randint(55, 125))
             return True
     except Exception:
         pass
     try:
-        locator.click()
+        locator.click(force=True)
         return True
     except Exception:
         return False
 
 
+def _solve_login_captcha_if_any(page, observer, resolve_turnstile, stage_tag: str) -> None:
+    """Menyelesaikan Turnstile atau popup reCAPTCHA audio semasa log masuk sebelum 2FA."""
+    try:
+        step01_cap.resolve_cloudflare_turnstile(page, max_retries=3)
+    except Exception:
+        resolve_turnstile(page)
+
+    has_cap = False
+    try:
+        for fr in page.frames:
+            f_url = (fr.url or "").lower()
+            if "recaptcha/api2/bframe" in f_url or "recaptcha/api2/anchor" in f_url:
+                has_cap = True
+                break
+    except Exception:
+        pass
+
+    if not has_cap:
+        try:
+            vlm_rep = observer.inspect_setup_or_2fa_screen(page, stage_name=stage_tag)
+            v_data = (vlm_rep.get("data") or {}) if isinstance(vlm_rep, dict) else {}
+            obs_txt = json.dumps(v_data).lower()
+            if v_data.get("captcha_visible") or "recaptcha" in obs_txt or "audio" in obs_txt or "challenge" in obs_txt:
+                has_cap = True
+        except Exception:
+            pass
+
+    if has_cap:
+        print(f"[*] [CAPTCHA LOGIN] Menyelesaikan pop-up audio/Captcha pada '{stage_tag}'...")
+        step01_cap.solve_captcha_target(page, target_mode="signup", max_attempts=5)
+        _smart_pause(1.2, 2.4)
+
+
 def run_step03(page, target_email: str, b2_password: str, email_handler, human_delay, human_type, resolve_turnstile):
-    """Langkah 3 (V6): Log masuk di user_signin.htm (Next -> Password), ambil kod 2FA dan masuk ke Dashboard."""
+    """Langkah 3 (V6): Log masuk di user_signin.htm (Next -> Password), tunggu skrin 2FA, ambil kod OTP & masuk Dashboard."""
     print("\n---> [LANGKAH 3 - V6] Log Masuk & Pengesahan Kod 2FA...")
     observer = b2_advisor.get_b2_observer()
 
-    # Jika pelayar belum berada di user_signin.htm, navigasikan terus
-    if "user_signin.htm" not in page.url.lower():
-        page.goto("https://secure.backblaze.com/user_signin.htm", wait_until="load", timeout=20000)
-        human_delay(1.8, 3.2)
+    try:
+        page.bring_to_front()
+    except Exception:
+        pass
 
+    dismiss_cookie_banner_smart(page)
+
+    # Jika Backblaze sudah terus membawa pelayar ke papan pemuka bucket selepas Create Account
+    if "b2_buckets.htm" in str(page.url or "").lower():
+        print("[✓] Pelayar sudah berada di Papan Pemuka Buckets secara automatik!")
+        return
+
+    # Jika pelayar belum berada di user_signin.htm, navigasikan terus
+    if "user_signin.htm" not in str(page.url or "").lower():
+        page.goto("https://secure.backblaze.com/user_signin.htm", wait_until="domcontentloaded", timeout=20000)
+        _smart_pause(1.0, 2.0)
+        if "b2_buckets.htm" in str(page.url or "").lower():
+            print("[✓] Kuki sesi aktif disahkan — terus tiba di Papan Pemuka Buckets!")
+            return
+
+    dismiss_cookie_banner_smart(page)
     resolve_turnstile(page)
 
-    # 1. Pastikan medan emel diisi
-    email_field = page.locator('#email-field, input[name="email-field"]').first
-    if email_field.is_visible(timeout=10000):
-        val = email_field.input_value()
+    # 1. Pastikan medan emel diisi dengan tepat
+    email_field = page.locator('#email-field:visible, input[name="email-field"]:visible, input[type="email"]:visible').first
+    if email_field.is_visible(timeout=8000):
+        val = (email_field.input_value() or "").strip()
         if not val or target_email.lower() not in val.lower():
+            email_field.fill("")
             human_type(email_field, target_email)
-            human_delay(1.0, 2.0)
+            _smart_pause(0.6, 1.3)
+        else:
+            print(f"[✓] Medan emel sedia terisi: {val}")
 
-    # 2. Klik Butang 'Next'
-    next_btn = page.locator('#submit-button, button:has-text("Next")').first
-    if next_btn.is_visible(timeout=4000):
-        _organic_move_and_click(page, next_btn, human_delay)
-        human_delay(1.8, 3.2)
+    # 2. Klik Butang 'Next' dengan pengesahan peralihan ke kotak kata laluan
+    pass_field = page.locator('input[type="password"]:not(.hidden-password-field):visible, input#password-field:visible, input[name*="password" i]:visible').first
+    next_btn = page.locator('button:visible:has-text("Next"), #submit-button:visible, input[type="submit"]:visible').first
+
+    if not pass_field.is_visible(timeout=1200) and next_btn.is_visible(timeout=5000):
+        print("[*] Mengklik butang 'Next'...")
+        _human_bezier_click(page, next_btn)
+        _smart_pause(1.2, 2.2)
+
+    # Semakan susulan jika klik pertama pada 'Next' belum membuka medan kata laluan
+    if not pass_field.is_visible(timeout=3500):
+        dismiss_cookie_banner_smart(page)
+        if next_btn.is_visible(timeout=2000):
+            print("[*] Mencuba klik semula 'Next' / tekan Enter...")
+            _human_bezier_click(page, next_btn)
+            _smart_pause(0.8, 1.5)
+        if not pass_field.is_visible(timeout=2500) and email_field.is_visible(timeout=1000):
+            email_field.press("Enter")
+            _smart_pause(1.2, 2.2)
 
     # 3. Masukkan Kata Laluan
-    pass_field = page.locator('input[type="password"]:not(.hidden-password-field), input#password-field, input[name*="password" i]').first
     try:
-        pass_field.wait_for(state="visible", timeout=7000)
+        pass_field.wait_for(state="visible", timeout=8000)
     except Exception:
-        vlm_rep = observer.inspect_setup_or_2fa_screen(page, stage_name="STEP03_PASSWORD_FIELD_CHECK")
-        observer.consult_llm_supervisor(
-            stage_name="STEP03_PASSWORD_FIELD_CHECK",
-            current_url=str(page.url or ""),
-            vlm_report=vlm_rep,
-            extra_context="Password field not visible after clicking Next on user_signin.htm.",
-        )
-        if next_btn.is_visible(timeout=2000):
-            _organic_move_and_click(page, next_btn, human_delay)
+        _solve_login_captcha_if_any(page, observer, resolve_turnstile, stage_tag="STEP03_PASSWORD_FIELD_CHECK")
         pass_field.wait_for(state="visible", timeout=8000)
 
     human_type(pass_field, b2_password)
-    human_delay(1.0, 2.0)
+    _smart_pause(0.7, 1.4)
 
-    # Klik Log Masuk (Sign In)
-    signin_btn = page.locator('#submit-button, button[type="submit"]:has-text("Sign in"), button:has-text("Sign In")').first
-    _organic_move_and_click(page, signin_btn, human_delay)
+    # 4. Klik Log Masuk (Sign In)
+    signin_btn = page.locator('button:visible:has-text("Sign in"), button:visible:has-text("Sign In"), #submit-button:visible').first
+    print("[*] Mengklik butang 'Sign In'...")
+    _human_bezier_click(page, signin_btn)
     try:
-        page.wait_for_load_state("networkidle", timeout=20000)
+        page.wait_for_load_state("networkidle", timeout=15000)
     except Exception:
         pass
-    human_delay(2.0, 4.5)
+    _smart_pause(1.2, 2.4)
 
-    # 4. Tunggu Halaman 2FA & Kod OTP
-    print("[*] Menunggu kotak input kod 2FA di skrin...")
-    code_field = page.locator('input[name="code"], input[id*="code" i]').first
+    # 5. Tunggu Kotak Input Kod 2FA Muncul di Skrin SEBELUM Meminta OTP dari Gmail
+    print("[*] Menunggu kotak input kod 2FA muncul di skrin...")
+    code_field = page.locator('input[name="code"]:visible, input[id*="code" i]:visible, input[autocomplete="one-time-code"]:visible').first
     try:
-        code_field.wait_for(state="visible", timeout=25000)
+        code_field.wait_for(state="visible", timeout=15000)
     except Exception:
-        b2_advisor.save_v6_diagnostic_bundle(page, "step03_2fa_box_missing")
-        vlm_2fa = observer.inspect_setup_or_2fa_screen(page, stage_name="STEP03_2FA_INPUT_CHECK")
-        observer.consult_llm_supervisor(
-            stage_name="STEP03_2FA_INPUT_CHECK",
-            current_url=str(page.url or ""),
-            vlm_report=vlm_2fa,
-            extra_context="2FA OTP input box did not appear within 25s after Sign In.",
-        )
-        code_field.wait_for(state="visible", timeout=10000)
+        _solve_login_captcha_if_any(page, observer, resolve_turnstile, stage_tag="STEP03_2FA_INPUT_CHECK")
+        try:
+            code_field.wait_for(state="visible", timeout=15000)
+        except Exception:
+            b2_advisor.save_v6_diagnostic_bundle(page, "step03_2fa_box_missing")
+            code_field.wait_for(state="visible", timeout=8000)
 
-    human_delay(1.8, 3.0)
+    print("[✓] Kotak kod 2FA ditemui di skrin! Mengambil kod pengesahan daripada Gmail...")
+    _smart_pause(0.8, 1.5)
 
-    # Ambil kod OTP dari Gmail
-    otp_code = email_handler.wait_for_2fa_code(target_email, timeout_seconds=300, poll_interval=30)
+    # 6. Ambil kod OTP dari Gmail & isi
+    otp_code = email_handler.wait_for_2fa_code(target_email, timeout_seconds=300, poll_interval=20)
     human_type(code_field, otp_code)
-    human_delay(1.2, 3.2)
+    _smart_pause(0.8, 1.8)
 
     try:
-        trust_chk = page.locator('input[type="checkbox"], .toggle').first
-        if trust_chk.is_visible(timeout=2000):
-            trust_chk.check()
+        trust_chk = page.locator('input[type="checkbox"]:visible, .toggle:visible').first
+        if trust_chk.is_visible(timeout=1500):
+            trust_chk.check(force=True)
     except Exception:
         pass
 
-    enter_code_btn = page.locator('button:has-text("Enter Code"), input[value="Enter Code"]').first
-    _organic_move_and_click(page, enter_code_btn, human_delay)
+    enter_code_btn = page.locator('button:visible:has-text("Enter Code"), input[value="Enter Code"]:visible').first
+    _human_bezier_click(page, enter_code_btn)
 
-    # Tunggu sehingga tiba di papan pemuka bucket
+    # 7. Tunggu sehingga tiba di papan pemuka bucket
     try:
-        page.wait_for_url("**/b2_buckets.htm*", timeout=25000)
+        page.wait_for_url("**/b2_buckets.htm*", timeout=22000)
     except Exception:
         vlm_dash = observer.inspect_setup_or_2fa_screen(page, stage_name="STEP03_POST_2FA_DASHBOARD_CHECK")
         if vlm_dash.get("ok") and vlm_dash.get("data", {}).get("page_state") != "B2_BUCKETS_DASHBOARD":
             if enter_code_btn.is_visible(timeout=1500):
-                _organic_move_and_click(page, enter_code_btn, human_delay)
+                _human_bezier_click(page, enter_code_btn)
         page.wait_for_url("**/b2_buckets.htm*", timeout=15000)
 
-    human_delay(2.0, 5.0)
+    _smart_pause(1.2, 2.5)
     print("[✓] Berjaya melepasi 2FA dan tiba di Papan Pemuka Buckets!")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="B2 V6 Step 03 Login & 2FA Verification")
-    parser.add_argument("--dry-run", action="store_true", help="Semak keserasian modul & advisor VLM/LLM tanpa buka pelayar.")
+    parser.add_argument("--dry-run", action="store_true", help="Semak keserasian modul tanpa buka pelayar.")
     args = parser.parse_args()
-
     if args.dry_run:
         obs = b2_advisor.get_b2_observer()
         print(json.dumps({
@@ -161,5 +240,4 @@ if __name__ == "__main__":
             "module": "02_b2_step03_login_2fa_v6",
             "mode": "DRY_RUN",
             "observer_enabled": obs.enabled,
-            "vlm_dim_px": b2_advisor.VLM_TARGET_DIM_PX,
         }, indent=2, ensure_ascii=False))

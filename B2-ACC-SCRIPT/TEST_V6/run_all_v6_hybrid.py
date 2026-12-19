@@ -111,17 +111,20 @@ def main():
             print(f"\n[✓] Persediaan selesai!\n")
 
             # -------------------------------------------------------------
-            # 2. PELAYAR 1 (CAMOUFOX V6): LOG OUT LAMA, DAFTAR EMEL & GET STARTED
+            # 2. PELAYAR TUNGGAL CAMOUFOX V6 (960x600):
+            #    Daftar Emel & Captcha -> Tunggu Emel Gmail -> Step 2 Setup ->
+            #    Step 3 2FA -> Simpan Kuki Redis -> Step 4 Bucket -> Step 5 Keys
             # -------------------------------------------------------------
-            step01_chromium.run_step01_chromium(email)
-
-            # -------------------------------------------------------------
-            # 3. PELAYAR 2 (CAMOUFOX V6): MENJALANKAN KOD PEKERJA V6 SEPENUHNYA
-            #    (Muat Kuki Redis & Log Out Jika Aktif, Buka Github/Neocities,
-            #     Papar Banner Emel, Pantau Gmail, Step 2 Setup, Step 3 2FA,
-            #     Simpan Kekal Kuki + Data Pelayar ke Redis, Step 4 Bucket, Step 5 Keys)
-            # -------------------------------------------------------------
-            print(f"\n🦊 [PELAYAR 2: CAMOUFOX V6] Memulakan Pekerja V6...")
+            saved_redis = b2_session.load_b2_session_from_redis() or {}
+            has_edge_profile = (b2_config.TEMP_DIR / "linux_edge_profile_v6").exists()
+            if (
+                str(saved_redis.get("last_account_email") or "").lower() == email.lower()
+                and str(saved_redis.get("stage_label") or "") == "POST_2FA_VERIFIED"
+            ) or (idx == 1 and has_edge_profile):
+                print(f"[✓] [RESUME PINTAR V6] Sesi/kuki '{email}' sudah tersedia. Terus ke Pelayar 2 (Bucket & Keys)!")
+            else:
+                step01_chromium.run_step01_chromium(email)
+            print("\n🌐 [PELAYAR 2: MICROSOFT EDGE SEBENAR V6] Memulakan Pekerja V6 (960x600)...")
             result = browser_worker_v6.process_b2_account(acc)
             result["acc_num"] = acc_num
 

@@ -653,7 +653,43 @@ def _open_top_right_profile_menu(page: Any, pause_fn: Callable[[float, float], N
     return False
 
 
+def sanitize_waf_only_cookies(state_dict: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Mengekalkan kuki WAF/Cloudflare tanpa membawa kuki log masuk lama (elak klik Log Out)."""
+    if not isinstance(state_dict, dict):
+        return state_dict
+    auth_keywords = ("session", "auth", "token", "login", "user", "sso", "jwt", "sid")
+    kept = []
+    for c in (state_dict.get("cookies") or []):
+        if not isinstance(c, dict):
+            continue
+        cname = str(c.get("name") or "").lower()
+        if any(k in cname for k in auth_keywords) and not cname.startswith("__cf") and "cf_" not in cname:
+            continue
+        kept.append(c)
+    cleaned = dict(state_dict)
+    cleaned["cookies"] = kept
+    return cleaned
+
+
 def ensure_logged_out_before_signup(
+    page: Any,
+    context: Any,
+    human_delay_fn: Optional[Callable[[float, float], None]] = None,
+) -> bool:
+    """Membuang kuki sesi akaun lama secara lokal tanpa menghantar permintaan Log Out ke pelayan Backblaze."""
+    try:
+        raw_state = context.storage_state()
+        waf_only = sanitize_waf_only_cookies(raw_state)
+        context.clear_cookies()
+        if isinstance(waf_only, dict) and waf_only.get("cookies"):
+            context.add_cookies(waf_only["cookies"])
+        print(f"[✓] [SESI BERSIH V6] Kuki sesi lama ditapis secara lokal; {len((waf_only or {}).get('cookies') or [])} kuki WAF dikekalkan.")
+    except Exception as exc:
+        print(f"[*] Info penapisan kuki sesi lokal: {exc}")
+    return False
+
+
+def _legacy_ensure_logged_out_before_signup(
     page: Any,
     context: Any,
     human_delay_fn: Optional[Callable[[float, float], None]] = None,
@@ -719,6 +755,77 @@ def ensure_logged_out_before_signup(
 # -------------------------------------------------------------
 # CLI Ujian & Dry Run
 # -------------------------------------------------------------
+
+
+# -------------------------------------------------------------
+# Pewarisan Kuki WAF/Sesi Sementara (Pelayar 1 -> Pelayar 2)
+# -------------------------------------------------------------
+HANDOFF_STATE_PATH = TEMP_DIR / "b2_v6_browser1_handoff_state.json"
+
+
+def save_browser1_handoff_state(context: Any, page: Any, target_email: str) -> Dict[str, Any]:
+    """Menyimpan kuki WAF & sesi segar Pelayar 1 sejurus tiba di sign-up-thank-you untuk diwarisi Pelayar 2."""
+    try:
+        TEMP_DIR.mkdir(parents=True, exist_ok=True)
+        raw_state = context.storage_state()
+        cookies = raw_state.get("cookies") or []
+        payload = {
+            "target_email": str(target_email or "").strip().lower(),
+            "captured_ts": time.time(),
+            "captured_url": str(page.url or ""),
+            "cookies": cookies,
+            "origins": raw_state.get("origins") or [],
+        }
+        HANDOFF_STATE_PATH.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"[✓] [HANDOFF V6] Menyimpan {len(cookies)} kuki WAF/sesi segar Pelayar 1 untuk diwarisi Pelayar 2.")
+        return {"ok": True, "cookie_count": len(cookies), "path": str(HANDOFF_STATE_PATH)}
+    except Exception as exc:
+        print(f"[!] [HANDOFF V6] Info simpanan kuki Pelayar 1: {exc}")
+        return {"ok": False, "error": str(exc)}
+
+
+def load_browser1_handoff_state(target_email: str, max_age_sec: int = 1200) -> Optional[Dict[str, Any]]:
+    """Memuatkan kuki WAF/sesi segar daripada Pelayar 1 jika wujud & masih baharu (< 20 minit)."""
+    if not HANDOFF_STATE_PATH.exists():
+        return None
+    try:
+        data = json.loads(HANDOFF_STATE_PATH.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        age = time.time() - float(data.get("captured_ts") or 0.0)
+        if age > max_age_sec:
+            return None
+        saved_email = str(data.get("target_email") or "").strip().lower()
+        if saved_email and target_email and saved_email != str(target_email).strip().lower():
+            return None
+        cookies = data.get("cookies") or []
+        if cookies:
+            print(f"[✓] [HANDOFF V6] Mewarisi {len(cookies)} kuki WAF/sesi segar daripada Pelayar 1 (umur {int(age)}s).")
+            return data
+    except Exception as exc:
+        print(f"[!] [HANDOFF V6] Info bacaan kuki Pelayar 1: {exc}")
+    return None
+
+
+def merge_storage_states(base_state: Optional[Dict[str, Any]], handoff_state: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Menggabungkan kuki asas Redis dengan kuki segar Pelayar 1 tanpa pertindihan."""
+    if not base_state and not handoff_state:
+        return None
+    merged: Dict[str, Any] = dict(base_state or {})
+    cookie_map: Dict[tuple, Dict[str, Any]] = {}
+    for src in (base_state, handoff_state):
+        if not isinstance(src, dict):
+            continue
+        for c in (src.get("cookies") or []):
+            if isinstance(c, dict) and c.get("name") and c.get("domain"):
+                key = (str(c["domain"]), str(c["name"]), str(c.get("path") or "/"))
+                cookie_map[key] = c
+    merged["cookies"] = list(cookie_map.values())
+    if isinstance(handoff_state, dict) and handoff_state.get("origins"):
+        merged["origins"] = handoff_state["origins"]
+    return merged
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="B2 V6: Pengurus Sesi Redis Kekal & Auto Log Out")
     parser.add_argument("--dry-run", action="store_true", help="Semak .env.local, sambungan Redis & status kuki tersimpan.")

@@ -247,10 +247,12 @@ class B2VlmLlmObserver:
             "\"recommended_action\" (string)."
         )
         usr_p = (
-            f"Inspect this Backblaze sign-up screen after entering email '{target_email}' and clicking 'Get Started Free'. "
-            "Determine whether: (1) the page reached 'Thank You for Signing Up', "
-            "(2) a red email validation error appeared, (3) an unsolved reCAPTCHA popup or checkbox is blocking submission, "
-            "or (4) clicking the submit button had no effect. Return strict JSON only."
+            f"Inspect this Backblaze sign-up screen for email '{target_email}'. "
+            "Look closely at the main heading and URL/content: "
+            "(1) If the page shows 'Thank You' or 'check your inbox' or 'sent an activation email', set page_state='SIGNUP_THANK_YOU_REACHED' and thank_you_reached=true (even if the email address is displayed on screen). "
+            "(2) Only set EMAIL_VALIDATION_ERROR if an explicit red error message like 'Please enter a valid email address' is shown next to an input box. "
+            "(3) Check if an unsolved reCAPTCHA popup or checkbox is blocking submission, or if clicking 'Get Started Free' had no effect. "
+            "Return strict JSON only."
         )
         return self._capture_and_observe_vlm(page, stage_tag="EMAIL_SUBMIT_OBSERVER", system_prompt=sys_p, user_prompt=usr_p)
 
@@ -274,6 +276,125 @@ class B2VlmLlmObserver:
         )
         return self._capture_and_observe_vlm(page, stage_tag=stage_name, system_prompt=sys_p, user_prompt=usr_p)
 
+    def detect_and_close_blocking_modal_with_vlm(
+        self,
+        page: Any,
+        stage_name: str = "MODAL_X_OBSERVER",
+        max_rounds: int = 2,
+    ) -> Dict[str, Any]:
+        """
+        Menggunakan VLM 512px (sehingga max_rounds pusingan) untuk mengesan semua pop-up/modal
+        yang menghalang pandangan (seperti 'Welcome to Backblaze B2 Cloud' atau 'Save your password?')
+        dan mengklik butang 'X' dengan tepat sehingga skrin lapang.
+        """
+        closed_any = False
+        last_rep: Dict[str, Any] = {}
+
+        for rnd in range(1, max_rounds + 1):
+            # 1. Semakan pantas DOM untuk butang X pada dialog/modal aktif
+            dom_x_selectors = [
+                'button._pendo-close-guide',
+                '[id*="pendo" i] button[aria-label*="Close" i]',
+                '[id*="pendo" i] button:has-text("×")',
+                '[role="dialog"] button[aria-label*="close" i]',
+                '[role="dialog"] .ant-modal-close',
+                '.ant-modal-wrap:visible button.ant-modal-close',
+                '.modal:visible button.close',
+                'div[class*="modal" i]:visible button:has-text("×")',
+                'div[class*="modal" i]:visible button:has-text("✕")',
+            ]
+            dom_closed = False
+            for sel in dom_x_selectors:
+                try:
+                    btn = page.locator(sel).first
+                    if btn.is_visible(timeout=350):
+                        btn.click(force=True)
+                        print(f"[✓] [MODAL GUARD #{rnd}] Butang 'X' modal ditutup melalui pemilih DOM ({sel}).")
+                        time.sleep(0.6)
+                        closed_any = True
+                        dom_closed = True
+                        break
+                except Exception:
+                    continue
+            if dom_closed:
+                continue
+
+            # 2. Pemerhatian visual VLM 512px untuk mengesan koordinat 'X' yang menghalang pandangan
+            sys_p = (
+                "You are a precise browser UI visual observer. Inspect the entire screenshot carefully—including the center, "
+                "bottom-right corner, and top—to see if ANY floating popup, 'Resource Center' widget card, welcome dialog "
+                "('Welcome to Backblaze B2 Cloud'), tutorial tooltip, browser prompt ('Save your password?'), or modal box "
+                "with an 'X' / '×' close button is visible on top of the page. "
+                "Respond ONLY with valid JSON containing keys: "
+                "\"page_state\" (\"BLOCKING_MODAL_PRESENT\" | \"SCREEN_CLEAR\"), "
+                "\"has_blocking_popup\" (bool), "
+                "\"popup_title\" (string), "
+                "\"close_x_norm_xy\" (array of 2 floats [x_ratio, y_ratio] between 0.0 and 1.0 marking the exact center of the 'X' close button on that floating card/popup, or null if none), "
+                "\"fallback_button_text\" (string, e.g. 'Not now', 'Close', 'Got it', 'Accept All Cookies', or '')."
+            )
+            usr_p = (
+                f"Inspect this Backblaze browser screenshot at stage '{stage_name}' (pass {rnd}/{max_rounds}). "
+                "Check if ANY floating white card or overlay (such as 'Resource Center', 'Welcome to Backblaze B2 Cloud', "
+                "or 'Save your password?') is sitting over the dashboard. If yes, set has_blocking_popup=true and return the "
+                "exact normalized [x_ratio, y_ratio] center of its top-right 'X' close button in close_x_norm_xy. "
+                "Return strict JSON only."
+            )
+            rep = self._capture_and_observe_vlm(page, stage_tag=f"{stage_name}_R{rnd}", system_prompt=sys_p, user_prompt=usr_p)
+            last_rep = rep
+            if not rep.get("ok"):
+                break
+
+            data = rep.get("data") or {}
+            if not data.get("has_blocking_popup"):
+                if rnd == 1:
+                    print(f"[✓] [VLM {stage_name}] Paparan skrin disahkan lapang (tiada pop-up menghalang).")
+                break
+
+            popup_title = str(data.get("popup_title") or "Blocking Popup")
+            norm_xy = data.get("close_x_norm_xy")
+            vp = page.viewport_size or {"width": 960, "height": 600}
+            vw = float(vp.get("width") or 960)
+            vh = float(vp.get("height") or 600)
+            clicked_this_round = False
+
+            if isinstance(norm_xy, (list, tuple)) and len(norm_xy) >= 2:
+                try:
+                    xr = float(norm_xy[0])
+                    yr = float(norm_xy[1])
+                    if 0.01 <= xr <= 0.99 and 0.01 <= yr <= 0.99:
+                        cx = round(xr * vw, 1)
+                        cy = round(yr * vh, 1)
+                        print(f"[👁️ VLM X-CLICK #{rnd}] Mengesan '{popup_title}' -> Mengklik butang 'X' pada koordinat ({cx}, {cy})...")
+                        page.mouse.move(cx - 25, cy + 18, steps=8)
+                        time.sleep(0.15)
+                        page.mouse.move(cx, cy, steps=6)
+                        time.sleep(0.18)
+                        page.mouse.click(cx, cy, delay=70)
+                        time.sleep(0.85)
+                        closed_any = True
+                        clicked_this_round = True
+                except Exception as click_err:
+                    print(f"[!] Gagal klik koordinat X daripada VLM: {click_err}")
+
+            if not clicked_this_round:
+                fb_txt = str(data.get("fallback_button_text") or "").strip()
+                if fb_txt:
+                    try:
+                        fb_btn = page.locator(f'button:visible:has-text("{fb_txt}")').first
+                        if fb_btn.is_visible(timeout=800):
+                            fb_btn.click(force=True)
+                            print(f"[✓] [VLM FALLBACK #{rnd}] Menutup '{popup_title}' melalui butang '{fb_txt}'.")
+                            time.sleep(0.75)
+                            closed_any = True
+                            clicked_this_round = True
+                    except Exception:
+                        pass
+
+            if not clicked_this_round:
+                break
+
+        return {"ok": True, "closed": closed_any, "report": last_rep}
+
     def consult_llm_supervisor(
         self,
         *,
@@ -281,6 +402,7 @@ class B2VlmLlmObserver:
         current_url: str,
         vlm_report: Dict[str, Any],
         extra_context: str = "",
+        use_remote_llm: bool = False,
     ) -> Dict[str, Any]:
         """
         Memanggil LLM Supervisor (thinking=True, max_tokens=5000) apabila VLM mengesan
@@ -288,6 +410,29 @@ class B2VlmLlmObserver:
         """
         if not self.enabled:
             return {"ok": False, "error": "HF_TOKEN tiada dalam .env.local"}
+
+        if not use_remote_llm:
+            v_data = (vlm_report.get("data") or {}) if isinstance(vlm_report, dict) else {}
+            p_state = str(v_data.get("page_state") or "UNKNOWN")
+            action_map = {
+                "FORBIDDEN_403_BLOCK": ("WARMUP_AND_RETRY_URL", 6.0),
+                "CAPTCHA_RATE_LIMITED": ("SOLVE_CAPTCHA_LAYER", 10.0),
+                "EMAIL_VALIDATION_ERROR": ("RETYPE_EMAIL_AND_RESUBMIT", 3.0),
+                "SUBMIT_UNRESPONSIVE_FORM_STILL_OPEN": ("RETYPE_EMAIL_AND_RESUBMIT", 3.0),
+                "SIGNUP_THANK_YOU_REACHED": ("CONTINUE_NORMAL", 2.0),
+            }
+            rec_act, wait_s = action_map.get(p_state, ("WAIT_AND_REFRESH", 4.0))
+            return {
+                "ok": True,
+                "elapsed_sec": 0.0,
+                "mode": "VLM_DIRECT_POLICY",
+                "decision": {
+                    "diagnosis": f"Direct VLM visual state classification: {p_state}",
+                    "recovery_action": rec_act,
+                    "wait_seconds": wait_s,
+                    "operator_note": str(v_data.get("recommended_action") or rec_act),
+                },
+            }
 
         t0 = time.perf_counter()
         print(f"[{_ts_myt()}] [🧠 LLM THINKING] Meminta keputusan pemulihan untuk '{stage_name}' (max_tokens={LLM_MAX_TOKENS})...")
