@@ -46,17 +46,54 @@ step05 = importlib.import_module("02_b2_step05_app_keys")
 
 
 # -------------------------------------------------------------
-# Fungsi Bantuan Asal
+# Fungsi Bantuan Asal + Ritme Manusiawi (Delay 3-6s & Silap Taip)
 # -------------------------------------------------------------
-def human_delay(min_s: float = 1.5, max_s: float = 5.0):
+_QWERTY_NEIGHBORS_W = {
+    "a": "sqw", "b": "vgn", "c": "xdf", "d": "ser", "e": "wrd",
+    "f": "drt", "g": "fty", "h": "gyu", "i": "uok", "j": "hui",
+    "k": "jlo", "l": "kop", "m": "njk", "n": "bmj", "o": "ipl",
+    "p": "ol", "q": "wa", "r": "etf", "s": "awd", "t": "ryg",
+    "u": "yij", "v": "cfg", "w": "qes", "x": "zsd", "y": "tuh",
+    "z": "asx", "0": "9o", "1": "2q", "2": "13", "3": "24",
+    "4": "35", "5": "46", "6": "57", "7": "68", "8": "79", "9": "80",
+}
+
+
+def human_delay(min_s: float = 3.0, max_s: float = 6.0):
     time.sleep(random.uniform(min_s, max_s))
 
 
 def human_type(locator, text: str):
+    try:
+        box = locator.bounding_box()
+        if box and box.get("width", 0) > 0:
+            tx = box["x"] + box["width"] * random.uniform(0.3, 0.7)
+            ty = box["y"] + box["height"] * random.uniform(0.3, 0.7)
+            locator.page.mouse.move(tx + random.uniform(-45, 45), ty + random.uniform(-30, 30), steps=random.randint(12, 20))
+            time.sleep(random.uniform(0.25, 0.55))
+            locator.page.mouse.move(tx, ty, steps=random.randint(10, 16))
+    except Exception:
+        pass
+
+    human_delay(3.0, 6.0)
     locator.click()
-    human_delay(1.5, 2.5)
-    locator.press_sequentially(text, delay=random.randint(120, 250))
-    human_delay(1.5, 4.0)
+    human_delay(3.0, 6.0)
+
+    eligible = [i for i, ch in enumerate(text) if ch.lower() in _QWERTY_NEIGHBORS_W and 1 <= i < len(text) - 1]
+    typo_indices = set(random.sample(eligible, 1)) if eligible else set()
+
+    for idx, ch in enumerate(text):
+        if idx in typo_indices:
+            wrong_ch = random.choice(_QWERTY_NEIGHBORS_W[ch.lower()])
+            if ch.isupper():
+                wrong_ch = wrong_ch.upper()
+            locator.type(wrong_ch, delay=random.randint(120, 220))
+            time.sleep(random.uniform(0.45, 0.9))
+            locator.press("Backspace")
+            time.sleep(random.uniform(0.25, 0.5))
+        locator.type(ch, delay=random.randint(120, 240))
+
+    human_delay(3.0, 6.0)
 
 
 def resolve_cloudflare_turnstile(page, max_retries: int = 20):
@@ -124,12 +161,18 @@ def process_b2_account(acc_data: dict) -> dict:
 
     saved_state = b2_session.load_b2_session_from_redis()
 
-    with Camoufox(headless=False, geoip=True, locale=FORCED_BROWSER_LOCALE) as browser:
+    with Camoufox(
+        headless=False,
+        os="windows",
+        geoip=True,
+        locale=FORCED_BROWSER_LOCALE,
+        humanize=True,
+        block_webrtc=True,
+        i_know_what_im_doing=True,
+    ) as browser:
         context_kwargs = {
-            "viewport": {"width": 1366, "height": 768},
             "locale": FORCED_BROWSER_LOCALE,
             "extra_http_headers": {"Accept-Language": "en-US,en;q=0.9"},
-            "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
         }
         if saved_state:
             context_kwargs["storage_state"] = saved_state

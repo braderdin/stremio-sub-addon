@@ -333,7 +333,18 @@ def save_b2_session_to_redis(
 
 
 def load_b2_session_from_redis() -> Optional[Dict[str, Any]]:
-    """Memuat turun storage_state lengkap Backblaze daripada Upstash Redis (atau sandaran lokal)."""
+    """
+    Memuat turun storage_state lengkap daripada Upstash Redis.
+    Pintar: Jika temp/manual_cookies.json baru dikemas kini oleh pengguna (mtime lebih baharu),
+    ia akan terus diimport & disegerakkan ke Redis secara automatik.
+    """
+    manual_mtime = 0.0
+    if MANUAL_COOKIES_PATH.exists():
+        try:
+            manual_mtime = float(MANUAL_COOKIES_PATH.stat().st_mtime)
+        except Exception:
+            manual_mtime = 0.0
+
     store = UpstashPermanentStore()
     if store.is_configured():
         try:
@@ -345,17 +356,30 @@ def load_b2_session_from_redis() -> Optional[Dict[str, Any]]:
                     raw_json = zlib.decompress(base64.b64decode(str(envelope["compressed_b64"]))).decode("utf-8")
                     parsed = json.loads(raw_json)
                     if isinstance(parsed, dict) and parsed.get("cookies"):
+                        saved_manual_mtime = float(parsed.get("manual_cookies_mtime") or 0.0)
+                        if manual_mtime > saved_manual_mtime + 1.0:
+                            print("[*] [SESI PINTAR] Mengesan temp/manual_cookies.json baru dikemas kini! Menyegerakkan ke Redis...")
+                            imp_new = import_manual_cookies_to_redis(MANUAL_COOKIES_PATH)
+                            if imp_new.get("ok") and isinstance(imp_new.get("state_dict"), dict):
+                                return imp_new["state_dict"]
+
                         TEMP_DIR.mkdir(parents=True, exist_ok=True)
                         LOCAL_B2_STATE_PATH.write_text(
                             json.dumps(parsed, indent=2, ensure_ascii=False), encoding="utf-8"
                         )
+                        domains_cnt = len(parsed.get("cookie_domains") or [])
                         print(
-                            f"[✓] [REDIS] Memuatkan {len(parsed.get('cookies') or [])} kuki & data pelayar "
-                            f"(akaun sebelum: {parsed.get('last_account_email') or '-'})"
+                            f"[✓] [REDIS] Memuatkan {len(parsed.get('cookies') or [])} kuki ({domains_cnt} domain) & data pelayar "
+                            f"(sumber: {parsed.get('last_account_email') or '-'})"
                         )
                         return parsed
         except Exception as exc:
             print(f"[!] [REDIS] Info bacaan sesi tersimpan: {exc}")
+
+    if MANUAL_COOKIES_PATH.exists():
+        imp_res = import_manual_cookies_to_redis(MANUAL_COOKIES_PATH)
+        if imp_res.get("ok") and isinstance(imp_res.get("state_dict"), dict):
+            return imp_res["state_dict"]
 
     if LOCAL_B2_STATE_PATH.exists():
         try:
@@ -367,11 +391,6 @@ def load_b2_session_from_redis() -> Optional[Dict[str, Any]]:
                 return parsed_local
         except Exception:
             pass
-
-    if MANUAL_COOKIES_PATH.exists():
-        imp_res = import_manual_cookies_to_redis(MANUAL_COOKIES_PATH)
-        if imp_res.get("ok") and isinstance(imp_res.get("state_dict"), dict):
-            return imp_res["state_dict"]
 
     return None
 
@@ -465,14 +484,19 @@ def import_manual_cookies_to_redis(cookies_file: Optional[Path] = None) -> Dict[
     cookie_domains = sorted({str(c.get("domain") or "") for c in normalized_cookies if c.get("domain")})
     cookie_names = sorted({str(c.get("name") or "") for c in normalized_cookies if c.get("name")})
 
+    try:
+        src_mtime = float(target_file.stat().st_mtime)
+    except Exception:
+        src_mtime = time.time()
+
     state_dict: Dict[str, Any] = {
         "cookies": normalized_cookies,
         "origins": origins_list,
         "session_storage": session_storage_map,
         "captured_at_utc": datetime.now(timezone.utc).isoformat(),
+        "manual_cookies_mtime": src_mtime,
         "site": "https://secure.backblaze.com",
         "forced_locale": FORCED_BROWSER_LOCALE,
-        "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
         "cookie_domains": cookie_domains,
         "cookie_names": cookie_names,
     }
@@ -488,6 +512,38 @@ def import_manual_cookies_to_redis(cookies_file: Optional[Path] = None) -> Dict[
     return save_res
 
 
+def warmup_session_naturally(page: Any, human_delay_fn: Optional[Callable[[float, float], None]] = None) -> None:
+    """
+    Memanaskan sesi kuki secara semula jadi di halaman utama Backblaze (skrol bacaan &
+    gerakan tetikus organik) supaya pelayar kelihatan seperti pelawat tulen sebelum mendaftar.
+    """
+    def _wait(a: float = 2.0, b: float = 4.0) -> None:
+        if human_delay_fn is not None:
+            human_delay_fn(a, b)
+        else:
+            time.sleep(random.uniform(a, b))
+
+    try:
+        print("[*] [WARM-UP KUKI] Melawat halaman utama Backblaze secara semula jadi...")
+        page.goto("https://www.backblaze.com/", wait_until="domcontentloaded", timeout=35000)
+        _wait(2.0, 3.8)
+        vp = page.viewport_size or {"width": 1366, "height": 768}
+        w, h = int(vp.get("width", 1366)), int(vp.get("height", 768))
+        for _ in range(random.randint(2, 3)):
+            page.mouse.move(
+                random.randint(180, max(350, w - 180)),
+                random.randint(150, max(300, h - 150)),
+                steps=random.randint(16, 28),
+            )
+            time.sleep(random.uniform(0.3, 0.8))
+        page.mouse.wheel(0, random.randint(260, 520))
+        _wait(1.5, 2.8)
+        page.mouse.wheel(0, -random.randint(120, 260))
+        _wait(1.2, 2.2)
+    except Exception as exc:
+        print(f"[*] Info warm-up sesi: {exc}")
+
+
 # -------------------------------------------------------------
 # Pengesanan Sesi Aktif & Auto Log Out Sebelum Pendaftaran Ulangan
 # -------------------------------------------------------------
@@ -495,7 +551,7 @@ def is_b2_logged_in(page: Any, context: Any) -> bool:
     """Mengesan sama ada pelayar sedang berada dalam sesi log masuk aktif Backblaze."""
     try:
         cur_url = str(page.url or "").lower()
-        if any(p in cur_url for p in ("user_signin.htm", "user_signout.htm", "/sign-up/")):
+        if any(p in cur_url for p in ("user_signin.htm", "/sign-up/")):
             return False
 
         if page.locator('#email-field, input[name="email-field"], input[type="password"]').count() > 0:
@@ -508,16 +564,93 @@ def is_b2_logged_in(page: Any, context: Any) -> bool:
         dom_state = page.evaluate(
             """() => {
                 const txt = (document.body.innerText || '').toLowerCase();
-                const hasSignOut = !!document.querySelector(
+                const hasDashboardNav = txt.includes('b2 cloud storage') || txt.includes('application keys') || txt.includes('create a bucket');
+                const hasLogoutDom = !!document.querySelector(
                     'a[href*="signout" i], a[href*="logout" i], button[id*="signout" i], button[id*="logout" i]'
                 ) || /\\bsign out\\b|\\blog out\\b/.test(txt);
-                const hasDashboard = /\\bbuckets\\b|\\bapp keys\\b|\\bmy settings\\b|\\baccount\\b/.test(txt);
-                return { hasSignOut, hasDashboard };
+                return { hasDashboardNav, hasLogoutDom };
             }"""
         )
-        return bool(dom_state.get("hasSignOut") or ("secure.backblaze.com/b2_" in cur_url and dom_state.get("hasDashboard")))
+        return bool(
+            ("secure.backblaze.com/b2_" in cur_url and dom_state.get("hasDashboardNav"))
+            or dom_state.get("hasLogoutDom")
+        )
     except Exception:
         return False
+
+
+def _click_visible_logout_item(page: Any, pause_fn: Callable[[float, float], None]) -> bool:
+    """Mencari & mengklik item 'Log Out' / 'Sign Out' yang kelihatan pada DOM (termasuk div/span/li/a/button)."""
+    logout_selectors = [
+        'a[href*="signout" i]',
+        'a[href*="logout" i]',
+        'button:has-text("Log Out")',
+        'a:has-text("Log Out")',
+        '[role="menuitem"]:has-text("Log Out")',
+        'li:has-text("Log Out")',
+        'div:text-is("Log Out")',
+        'span:text-is("Log Out")',
+        'button:has-text("Sign Out")',
+        'a:has-text("Sign Out")',
+        '[role="menuitem"]:has-text("Sign Out")',
+        'div:text-is("Sign Out")',
+        'span:text-is("Sign Out")',
+    ]
+    for sel in logout_selectors:
+        try:
+            loc = page.locator(sel).first
+            if loc.is_visible(timeout=900):
+                box = loc.bounding_box()
+                if box and box.get("width", 0) > 10 and box.get("height", 0) > 10:
+                    tx = box["x"] + (box["width"] / 2.0)
+                    ty = box["y"] + (box["height"] / 2.0)
+                    page.mouse.move(tx, ty, steps=8)
+                    pause_fn(0.3, 0.7)
+                    page.mouse.click(tx, ty)
+                else:
+                    loc.click(force=True)
+                print(f"[✓] Berjaya klik item '{sel}'.")
+                pause_fn(2.2, 3.5)
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _open_top_right_profile_menu(page: Any, pause_fn: Callable[[float, float], None]) -> bool:
+    """Mengesan & mengklik menu profil di bucu atas-kanan papan pemuka Backblaze (seperti avatar + username)."""
+    try:
+        target_box = page.evaluate(
+            """() => {
+                const vw = window.innerWidth || 1366;
+                const candidates = Array.from(document.querySelectorAll('button, a, [role="button"], header div, nav div, span'));
+                let best = null;
+                for (const el of candidates) {
+                    const r = el.getBoundingClientRect();
+                    if (r.top < 0 || r.top > 110 || r.left < vw * 0.65) continue;
+                    if (r.width < 24 || r.width > 420 || r.height < 20 || r.height > 80) continue;
+                    const txt = (el.innerText || '').trim();
+                    if (!txt || txt.toLowerCase() === 'chat' || txt === '?') continue;
+                    // Utamakan kotak nama pengguna / avatar di bahagian paling kanan
+                    if (!best || r.left > best.x) {
+                        best = { x: r.x, y: r.y, width: r.width, height: r.height, label: txt.slice(0, 40) };
+                    }
+                }
+                return best;
+            }"""
+        )
+        if isinstance(target_box, dict) and target_box.get("width", 0) > 0:
+            tx = float(target_box["x"]) + (float(target_box["width"]) / 2.0)
+            ty = float(target_box["y"]) + (float(target_box["height"]) / 2.0)
+            print(f"[*] Membuka menu profil atas-kanan ('{target_box.get('label', '')}')...")
+            page.mouse.move(tx, ty, steps=10)
+            pause_fn(0.4, 0.8)
+            page.mouse.click(tx, ty)
+            pause_fn(1.0, 1.8)
+            return True
+    except Exception as exc:
+        print(f"[!] Info buka menu profil atas-kanan: {exc}")
+    return False
 
 
 def ensure_logged_out_before_signup(
@@ -528,19 +661,19 @@ def ensure_logged_out_before_signup(
     """
     Untuk larian ulangan (repeat):
     Menyemak sesi Backblaze daripada kuki yang dimuatkan; jika masih log masuk,
-    klik butang/pautan 'Sign Out' / 'Log Out' terlebih dahulu sebelum memulakan
-    pendaftaran akaun baharu.
+    buka menu profil atas-kanan, klik 'Log Out', dan sahkan sesi benar-benar tamat
+    sebelum memulakan pendaftaran akaun baharu.
     """
-    def _pause(a: float = 1.2, b: float = 2.5) -> None:
+    def _pause(a: float = 3.0, b: float = 6.0) -> None:
         if human_delay_fn is not None:
-            human_delay_fn(a, b)
+            human_delay_fn(max(3.0, a), max(6.0, b))
         else:
-            time.sleep(random.uniform(a, b))
+            time.sleep(random.uniform(max(3.0, a), max(6.0, b)))
 
     print("[*] [SESI ULANGAN] Menyemak status log masuk Backblaze sebelum pendaftaran baharu...")
     try:
-        page.goto("https://secure.backblaze.com/b2_buckets.htm", wait_until="domcontentloaded", timeout=35000)
-        _pause(1.8, 3.2)
+        page.goto("https://secure.backblaze.com/b2_buckets.htm", wait_until="networkidle", timeout=40000)
+        _pause(1.8, 3.0)
     except Exception as exc:
         print(f"[!] Info navigasi semakan sesi: {exc}")
 
@@ -548,74 +681,38 @@ def ensure_logged_out_before_signup(
         print("[✓] Tiada sesi aktif dikesan (sudah log keluar). Sedia untuk pendaftaran baharu.")
         return True
 
-    print("[*] Sesi log masuk lama dikesan aktif! Mengklik 'Sign Out' / 'Log Out' sekarang...")
-    signout_selectors = [
-        'a[href*="user_signout" i]',
-        'a[href*="signout" i]',
-        'a[href*="logout" i]',
-        'a:has-text("Sign Out")',
-        'button:has-text("Sign Out")',
-        'a:has-text("Log Out")',
-        'button:has-text("Log Out")',
-    ]
+    print("[*] Sesi log masuk lama dikesan aktif! Mencuba klik 'Log Out'...")
+    clicked_logout = _click_visible_logout_item(page, _pause)
 
-    clicked_signout = False
-    for sel in signout_selectors:
+    if not clicked_logout:
+        if _open_top_right_profile_menu(page, _pause):
+            clicked_logout = _click_visible_logout_item(page, _pause)
+
+    # Sahkan sama ada b2_buckets.htm benar-benar menendang pelayar ke user_signin.htm
+    try:
+        page.goto("https://secure.backblaze.com/b2_buckets.htm", wait_until="domcontentloaded", timeout=30000)
+        _pause(1.5, 2.5)
+    except Exception:
+        pass
+
+    if is_b2_logged_in(page, context):
+        print("[!] Sesi masih dikesan aktif selepas cubaan UI — mengosongkan kuki pelayar semasa secara bersih...")
         try:
-            loc = page.locator(sel).first
-            if loc.is_visible(timeout=1500):
-                loc.scroll_into_view_if_needed()
-                _pause(0.6, 1.4)
-                loc.click()
-                clicked_signout = True
-                print(f"[✓] Berjaya klik butang keluar ({sel}).")
-                _pause(2.0, 3.5)
-                break
-        except Exception:
-            continue
-
-    # Jika pautan Sign Out tersembunyi dalam menu profil, cuba buka menu profil dahulu
-    if not clicked_signout:
-        menu_triggers = [
-            '[aria-label*="account" i]',
-            '[aria-label*="profile" i]',
-            '[aria-label*="user" i]',
-            'button:has-text("@")',
-            'a:has-text("@")',
-        ]
-        for m_sel in menu_triggers:
-            try:
-                m_loc = page.locator(m_sel).first
-                if m_loc.is_visible(timeout=1200):
-                    m_loc.click()
-                    _pause(0.8, 1.5)
-                    for sel in signout_selectors:
-                        s_loc = page.locator(sel).first
-                        if s_loc.is_visible(timeout=1200):
-                            s_loc.click()
-                            clicked_signout = True
-                            print(f"[✓] Berjaya klik keluar melalui menu akaun ({sel}).")
-                            _pause(2.0, 3.5)
-                            break
-                if clicked_signout:
-                    break
-            except Exception:
-                continue
-
-    # Fallback URL rasmi signout Backblaze jika elemen UI masih tidak kelihatan
-    if not clicked_signout or is_b2_logged_in(page, context):
-        try:
-            print("[*] Melengkapkan log keluar melalui https://secure.backblaze.com/user_signout.htm ...")
-            page.goto("https://secure.backblaze.com/user_signout.htm", wait_until="domcontentloaded", timeout=25000)
-            _pause(1.8, 3.0)
-        except Exception:
-            pass
+            context.clear_cookies()
+            page.evaluate("""() => {
+                try { window.localStorage.clear(); } catch (e) {}
+                try { window.sessionStorage.clear(); } catch (e) {}
+            }""")
+            page.goto("https://secure.backblaze.com/b2_buckets.htm", wait_until="domcontentloaded", timeout=25000)
+            _pause(1.2, 2.0)
+        except Exception as exc:
+            print(f"[!] Info pembersihan kuki: {exc}")
 
     logged_out_ok = not is_b2_logged_in(page, context)
     if logged_out_ok:
-        print("[✓] Log keluar Backblaze selesai! Pelayar bersih untuk pendaftaran akaun baharu.")
+        print("[✓] Log keluar Backblaze DISAHKAN! Pelayar bersih untuk pendaftaran akaun baharu.")
     else:
-        print("[!] Amaran: Halaman masih menunjukkan tanda sesi; meneruskan pembersihan halaman daftar.")
+        print("[!] Amaran: Sesi masih kelihatan aktif pada halaman.")
     return logged_out_ok
 
 

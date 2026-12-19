@@ -34,34 +34,122 @@ FORCED_BROWSER_LOCALE = b2_session.FORCED_BROWSER_LOCALE
 
 
 # -------------------------------------------------------------
-# Ritme Manusiawi & Pengendalian Input Emel Presisi
+# Ritme Manusiawi, Gerakan Tetikus & Pengendalian Input Emel Presisi
 # -------------------------------------------------------------
-def human_delay(min_s: float = 1.5, max_s: float = 4.5):
+_QWERTY_NEIGHBORS = {
+    "a": "sqw", "b": "vgn", "c": "xdf", "d": "ser", "e": "wrd",
+    "f": "drt", "g": "fty", "h": "gyu", "i": "uok", "j": "hui",
+    "k": "jlo", "l": "kop", "m": "njk", "n": "bmj", "o": "ipl",
+    "p": "ol", "q": "wa", "r": "etf", "s": "awd", "t": "ryg",
+    "u": "yij", "v": "cfg", "w": "qes", "x": "zsd", "y": "tuh",
+    "z": "asx", "0": "9o", "1": "2q", "2": "13", "3": "24",
+    "4": "35", "5": "46", "6": "57", "7": "68", "8": "79", "9": "80",
+}
+
+
+def human_delay(min_s: float = 3.0, max_s: float = 6.0):
     time.sleep(random.uniform(min_s, max_s))
+
+
+def bezier_mouse_move(page, target_x: float, target_y: float) -> None:
+    """Menggerakkan tetikus mengikut lengkung Cubic Bezier dengan kelajuan organik (bukan garis lurus)."""
+    try:
+        vp = page.viewport_size or {"width": 1366, "height": 768}
+        start_x = random.uniform(120, max(300, float(vp.get("width", 1366)) - 120))
+        start_y = random.uniform(120, max(250, float(vp.get("height", 768)) - 120))
+        c1_x = start_x + (target_x - start_x) * random.uniform(0.2, 0.45) + random.uniform(-90, 90)
+        c1_y = start_y + (target_y - start_y) * random.uniform(0.1, 0.4) + random.uniform(-70, 70)
+        c2_x = start_x + (target_x - start_x) * random.uniform(0.55, 0.85) + random.uniform(-55, 55)
+        c2_y = start_y + (target_y - start_y) * random.uniform(0.6, 0.9) + random.uniform(-45, 45)
+
+        steps = random.randint(18, 30)
+        for i in range(1, steps + 1):
+            t = i / float(steps)
+            # Ease-in-out supaya perlahan ketika mula & ketika menghampiri sasaran
+            eased = t * t * (3.0 - 2.0 * t)
+            inv = 1.0 - eased
+            bx = (inv ** 3) * start_x + 3 * (inv ** 2) * eased * c1_x + 3 * inv * (eased ** 2) * c2_x + (eased ** 3) * target_x
+            by = (inv ** 3) * start_y + 3 * (inv ** 2) * eased * c1_y + 3 * inv * (eased ** 2) * c2_y + (eased ** 3) * target_y
+            if i < steps:
+                bx += random.uniform(-1.5, 1.5)
+                by += random.uniform(-1.5, 1.5)
+            page.mouse.move(bx, by)
+            time.sleep(random.uniform(0.008, 0.024))
+    except Exception:
+        pass
+
+
+def human_mouse_move_and_click(page, locator, pause_before=(3.0, 6.0)) -> bool:
+    """Menggerakkan kursor tetikus secara lengkung Cubic Bezier ke elemen sasaran sebelum mengklik."""
+    try:
+        locator.scroll_into_view_if_needed()
+    except Exception:
+        pass
+
+    try:
+        box = locator.bounding_box()
+        if box and box.get("width", 0) > 0 and box.get("height", 0) > 0:
+            tx = box["x"] + box["width"] * random.uniform(0.30, 0.70)
+            ty = box["y"] + box["height"] * random.uniform(0.30, 0.70)
+            bezier_mouse_move(page, tx, ty)
+            human_delay(*pause_before)
+            page.mouse.click(tx, ty, delay=random.randint(85, 175))
+            return True
+    except Exception:
+        pass
+
+    try:
+        human_delay(*pause_before)
+        locator.click(delay=random.randint(85, 175))
+        return True
+    except Exception:
+        return False
+
+
+def _type_with_natural_typos(locator, text: str) -> None:
+    """Menaip aksara demi aksara dengan simulasi tersalah taip kecil dan pembetulan Backspace."""
+    eligible_positions = [i for i, ch in enumerate(text) if ch.lower() in _QWERTY_NEIGHBORS and 1 <= i < len(text) - 1]
+    typo_count = 2 if len(eligible_positions) >= 10 else (1 if eligible_positions else 0)
+    typo_indices = set(random.sample(eligible_positions, typo_count)) if typo_count > 0 else set()
+
+    for idx, ch in enumerate(text):
+        if idx in typo_indices:
+            wrong_pool = _QWERTY_NEIGHBORS[ch.lower()]
+            wrong_ch = random.choice(wrong_pool)
+            if ch.isupper():
+                wrong_ch = wrong_ch.upper()
+            locator.type(wrong_ch, delay=random.randint(110, 210))
+            time.sleep(random.uniform(0.45, 0.95))
+            locator.press("Backspace")
+            time.sleep(random.uniform(0.25, 0.55))
+
+        locator.type(ch, delay=random.randint(115, 230))
+        if random.random() < 0.14:
+            time.sleep(random.uniform(0.35, 0.85))
 
 
 def robust_human_type(locator, page, text: str):
     """
-    Menaip emel mengikut ritme manusiawi dan mencetuskan acara DOM penuh
-    bagi menghapuskan ralat merah 'Please enter a valid email address'.
+    Menaip emel mengikut ritme manusiawi (gerakan tetikus + silap taip & betulkan)
+    serta mencetuskan acara DOM penuh bagi menghapuskan ralat merah.
     """
-    locator.scroll_into_view_if_needed()
-    locator.click()
-    human_delay(0.8, 2.5)
+    human_mouse_move_and_click(page, locator, pause_before=(3.0, 6.0))
 
     # Kosongkan medan input terlebih dahulu
     locator.fill("")
-    time.sleep(0.5)
+    time.sleep(random.uniform(0.6, 1.2))
 
-    # Taip satu persatu aksara
-    locator.press_sequentially(text, delay=random.randint(110, 200))
-    human_delay(1.0, 2.8)
+    # Taip satu persatu aksara dengan simulasi tersalah taip & pembetulan Backspace
+    _type_with_natural_typos(locator, text)
+    human_delay(3.0, 6.0)
 
     # Semak sekiranya ada aksara tertinggal
     if locator.input_value() != text:
         print(f"[!] Emel tidak lengkap. Mengisi semula nilai tepat: {text}")
-        locator.fill(text)
-        human_delay(1.0, 3.0)
+        locator.fill("")
+        time.sleep(0.5)
+        locator.press_sequentially(text, delay=random.randint(120, 210))
+        human_delay(3.0, 6.0)
 
     # Cetuskan event agar validasi borang React Backblaze mengiktiraf emel
     try:
@@ -70,7 +158,7 @@ def robust_human_type(locator, page, text: str):
         locator.press("Tab")
     except Exception:
         pass
-    human_delay(1.0, 3.5)
+    human_delay(3.0, 6.0)
 
     # Semak jika amaran merah masih wujud
     err_notice = page.locator("text=/Please enter a valid email address/i").first
@@ -81,7 +169,7 @@ def robust_human_type(locator, page, text: str):
             locator.dispatch_event("input")
             locator.dispatch_event("change")
             locator.press("Tab")
-            human_delay(1.0, 3.5)
+            human_delay(3.0, 6.0)
     except Exception:
         pass
 
@@ -148,62 +236,104 @@ def resolve_cloudflare_turnstile(page, max_retries: int = 15):
 # -------------------------------------------------------------
 # Enjin Automatik Pengecaman Suara & Fallback Captcha V2
 # -------------------------------------------------------------
-def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 4) -> bool:
-    """
-    Penyelesai Khusus Mengikut Sasaran:
-    - target_mode='gate'   -> Captcha pintu masuk (Security Check)
-    - target_mode='signup' -> Captcha borang pendaftaran (#emailRecaptcha)
-    """
-    print(f"[*] [PENYELESAI CAPTCHA] Menangani cabaran mod: {target_mode.upper()}...")
+def _is_bframe_challenge_open(bframe) -> bool:
+    """Menyemak sama ada tetingkap cabaran gambar/audio sedang terbuka supaya tidak ter-reset."""
+    if bframe is None:
+        return False
+    try:
+        return bool(
+            bframe.evaluate(
+                """() => {
+                    const sels = ['#audio-response', '.rc-audiochallenge', '#rc-imageselect', '.rc-doscaptcha-header'];
+                    for (const s of sels) {
+                        const el = document.querySelector(s);
+                        if (el) {
+                            const st = window.getComputedStyle(el);
+                            const r = el.getBoundingClientRect();
+                            if (st.display !== 'none' && st.visibility !== 'hidden' && r.width > 10 && r.height > 10) {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                }"""
+            )
+        )
+    except Exception:
+        return False
 
-    for attempt in range(1, max_attempts + 1):
-        print(f"[*] Percubaan penyelesaian #{attempt}/{max_attempts}...")
 
-        # 1. Kenal pasti anchor frame yang sepadan
-        anchor_frame = None
+def _pretend_click_image_tiles(page, bframe) -> None:
+    """
+    Ritme manusia: tunggu 2-3 saat selepas cabaran gambar muncul, kemudian
+    buat-buat klik 2-3 petak gambar secara rawak TANPA menekan Verify.
+    """
+    try:
+        tiles = bframe.locator("td.rc-imageselect-tile")
+        total_tiles = tiles.count()
+        if total_tiles <= 0:
+            return
+        human_delay(2.0, 3.0)
+        pick_cnt = min(total_tiles, random.randint(2, 3))
+        chosen = random.sample(range(total_tiles), pick_cnt)
+        print(f"[*] Buat-buat klik {pick_cnt} petak gambar dahulu (tanpa submit)...")
+        for idx in chosen:
+            tile_loc = tiles.nth(idx)
+            if tile_loc.is_visible(timeout=1200):
+                human_mouse_move_and_click(page, tile_loc, pause_before=(0.5, 1.1))
+                time.sleep(random.uniform(0.4, 0.9))
+    except Exception as exc:
+        print(f"[*] Info buat-buat klik gambar: {exc!r}")
+
+
+def _solve_single_captcha_layer(page, target_mode: str, layer_num: int) -> bool:
+    """Menyelesaikan satu lapisan pop-up Captcha mengikut urutan ritme tepat pengguna."""
+    anchor_frame = None
+    bframe = None
+    for frame in page.frames:
+        f_url = frame.url.lower()
+        if "recaptcha" in f_url and "anchor" in f_url and "size=invisible" not in f_url:
+            if target_mode == "signup" and "sa=signup" in f_url:
+                anchor_frame = frame
+            elif target_mode == "gate" and ("sa=login" in f_url or "sa=signup" not in f_url):
+                anchor_frame = frame
+        elif "recaptcha" in f_url and "bframe" in f_url:
+            bframe = frame
+
+    if not anchor_frame:
         for frame in page.frames:
             f_url = frame.url.lower()
             if "recaptcha" in f_url and "anchor" in f_url and "size=invisible" not in f_url:
-                if target_mode == "signup" and "sa=signup" in f_url:
-                    anchor_frame = frame
-                    break
-                elif target_mode == "gate" and ("sa=login" in f_url or "sa=signup" not in f_url):
-                    anchor_frame = frame
-                    break
+                anchor_frame = frame
+                break
 
-        if not anchor_frame:
-            for frame in page.frames:
-                f_url = frame.url.lower()
-                if "recaptcha" in f_url and "anchor" in f_url and "size=invisible" not in f_url:
-                    anchor_frame = frame
-                    break
+    bframe_already_open = _is_bframe_challenge_open(bframe)
 
-        # 2. Klik kotak semakan anchor jika belum hijau
-        if anchor_frame:
-            try:
-                chk = anchor_frame.locator("#recaptcha-anchor, .recaptcha-checkbox").first
-                if chk.is_visible(timeout=3000):
-                    if chk.get_attribute("aria-checked") != "true":
-                        print(f"[*] Mengklik kotak semak Captcha ({target_mode})...")
-                        chk.click(force=True)
-                        human_delay(2.5, 4.0)
+    # 1. Klik kotak semak anchor hanya jika pop-up cabaran belum terbuka
+    if anchor_frame and not bframe_already_open:
+        try:
+            chk = anchor_frame.locator("#recaptcha-anchor, .recaptcha-checkbox").first
+            if chk.is_visible(timeout=3000):
+                if chk.get_attribute("aria-checked") != "true":
+                    print(f"[*] [Lapisan {layer_num}] Mengklik kotak semak Captcha ({target_mode})...")
+                    human_mouse_move_and_click(page, chk, pause_before=(1.5, 2.8))
+                    human_delay(2.0, 3.0)
 
-                    if chk.get_attribute("aria-checked") == "true":
-                        print(f"[✓] Kotak semak {target_mode} disahkan hijau!")
-                        token = get_recaptcha_token(page)
+                if chk.get_attribute("aria-checked") == "true":
+                    token = get_recaptcha_token(page)
+                    if token:
                         apply_recaptcha_token_to_page(page, token)
-                        return True
-            except Exception:
-                pass
+                    return True
+        except Exception:
+            pass
 
-        # Semak jika token diperoleh terus dari DOM
-        token = get_recaptcha_token(page)
-        if token:
-            apply_recaptcha_token_to_page(page, token)
-            return True
+    token = get_recaptcha_token(page)
+    if token:
+        apply_recaptcha_token_to_page(page, token)
+        return True
 
-        # 3. Cari bframe cabaran (ikon fon kepala / gambar)
-        bframe = None
+    # 2. Tunggu bframe pop-up muncul
+    if not bframe:
         for _ in range(8):
             for frame in page.frames:
                 f_url = frame.url.lower()
@@ -212,94 +342,181 @@ def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 
                     break
             if bframe:
                 break
-            page.wait_for_timeout(3000)
+            page.wait_for_timeout(1500)
 
-        if not bframe:
-            page.wait_for_timeout(3000)
-            continue
+    if not bframe:
+        return False
 
-        # 4. Percubaan Pintasan Audio
+    # 3. Jika mod gambar sedang terpapar: tunggu 2-3s, buat-buat klik 2-3 gambar tanpa submit,
+    #    kemudian tunggu 2-4s baru klik ikon fon kepala (audio)
+    resp_input = bframe.locator("#audio-response").first
+    audio_ready = False
+    try:
+        audio_ready = resp_input.is_visible(timeout=1000)
+    except Exception:
+        audio_ready = False
+
+    if not audio_ready:
+        if bframe.locator("#rc-imageselect, td.rc-imageselect-tile").count() > 0:
+            _pretend_click_image_tiles(page, bframe)
+
+        print(f"[*] [Lapisan {layer_num}] Menunggu 2-4 saat sebelum klik ikon telinga (audio)...")
+        human_delay(2.0, 4.0)
+        audio_btn = bframe.locator("#recaptcha-audio-button").first
+        if audio_btn.is_visible(timeout=5000):
+            print(f"[*] [Lapisan {layer_num}] Mengklik ikon telinga reCAPTCHA...")
+            human_mouse_move_and_click(page, audio_btn, pause_before=(0.6, 1.2))
+        else:
+            return False
+
+    # Semak sekatan automated queries (bertenang 8-14s, jangan spam klik reload)
+    try:
+        dos_err = bframe.locator(".rc-doscaptcha-header, .rc-audiochallenge-error-message").first
+        if dos_err.is_visible(timeout=2000):
+            cooldown_s = random.uniform(8.0, 14.0)
+            print(f"[!] Google mengehadkan audio sementara — bertenang {cooldown_s:.1f}s dengan gerakan semula jadi...")
+            bezier_mouse_move(page, random.uniform(250, 950), random.uniform(200, 620))
+            time.sleep(cooldown_s)
+            reload_btn = bframe.locator("#recaptcha-reload-button").first
+            if reload_btn.is_visible(timeout=2500):
+                human_mouse_move_and_click(page, reload_btn, pause_before=(2.0, 3.5))
+            return False
+    except Exception:
+        pass
+
+    # 4. Tunggu 3-5 saat sebelum muat turun audio
+    print(f"[*] [Lapisan {layer_num}] Menunggu 3-5 saat sebelum muat turun audio...")
+    human_delay(3.0, 5.0)
+
+    audio_url = None
+    try:
+        extracted_url = bframe.evaluate(
+            """() => {
+                const dl = document.querySelector('.rc-audiochallenge-tdownload-link');
+                if (dl && dl.href) return dl.href;
+                const srcEl = document.querySelector('#audio-source, audio#player, audio');
+                if (srcEl && (srcEl.src || srcEl.currentSrc)) return srcEl.src || srcEl.currentSrc;
+                return '';
+            }"""
+        )
+        if extracted_url and str(extracted_url).startswith("http"):
+            audio_url = str(extracted_url)
+    except Exception:
+        audio_url = None
+
+    if not audio_url:
+        print("[!] URL audio MP3 tidak ditemui dalam bframe.")
+        return False
+
+    print(f"[+] [Lapisan {layer_num}] Memuat turun audio MP3 dan menukar ke WAV...")
+    temp_dir = tempfile.gettempdir()
+    mp3_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.mp3")
+    wav_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.wav")
+
+    try:
+        audio_bytes = None
         try:
-            audio_btn = bframe.locator("#recaptcha-audio-button").first
-            if audio_btn.is_visible(timeout=7000):
-                print("[*] Menekan butang audio reCAPTCHA (ikon fon kepala)...")
-                audio_btn.click(force=True)
-                human_delay(2.5, 4.0)
+            api_resp = page.request.get(audio_url, timeout=20000)
+            if api_resp.ok:
+                audio_bytes = api_resp.body()
+        except Exception:
+            audio_bytes = None
 
-                dos_err = bframe.locator(".rc-doscaptcha-header, .rc-audiochallenge-error-message").first
-                if dos_err.is_visible(timeout=3000):
-                    print("[!] Google mengehadkan audio ('automated queries'). Memuat semula cabaran...")
-                    reload_btn = bframe.locator("#recaptcha-reload-button").first
-                    if reload_btn.is_visible(timeout=3000):
-                        reload_btn.click(force=True)
-                        human_delay(2.5, 4.0)
-                    continue
+        if not audio_bytes:
+            req = urllib.request.Request(
+                audio_url,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"}
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                audio_bytes = resp.read()
 
-                audio_url = None
-                audio_el = bframe.locator(".rc-audiochallenge-tdownload-link, a[href*='payload/audio.mp3'], a[href*='audio']").first
-                if audio_el.is_visible(timeout=4000):
-                    audio_url = audio_el.get_attribute("href")
-                else:
-                    audio_src = bframe.locator("audio#player, #audio-source").first
-                    if audio_src.count() > 0:
-                        audio_url = audio_src.get_attribute("src")
+        with open(mp3_file, "wb") as f_out:
+            f_out.write(audio_bytes)
 
-                if audio_url:
-                    print("[+] Memuat turun audio MP3 dan menukar ke format WAV...")
-                    temp_dir = tempfile.gettempdir()
-                    mp3_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.mp3")
-                    wav_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.wav")
+        try:
+            import imageio_ffmpeg
+            ff_exe = imageio_ffmpeg.get_ffmpeg_exe()
+            if ff_exe:
+                pydub.AudioSegment.converter = ff_exe
+        except Exception:
+            pass
 
-                    try:
-                        req = urllib.request.Request(
-                            audio_url,
-                            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-                        )
-                        with urllib.request.urlopen(req) as resp, open(mp3_file, "wb") as f_out:
-                            f_out.write(resp.read())
+        sound = pydub.AudioSegment.from_mp3(mp3_file)
+        sound.export(wav_file, format="wav")
 
-                        sound = pydub.AudioSegment.from_mp3(mp3_file)
-                        sound.export(wav_file, format="wav")
+        recognizer = speech_recognition.Recognizer()
+        with speech_recognition.AudioFile(wav_file) as src:
+            audio_data = recognizer.record(src)
+            transcribed_text = recognizer.recognize_google(audio_data)
 
-                        recognizer = speech_recognition.Recognizer()
-                        with speech_recognition.AudioFile(wav_file) as src:
-                            audio_data = recognizer.record(src)
-                            transcribed_text = recognizer.recognize_google(audio_data)
+        print(f"[✓] [Lapisan {layer_num}] Teks audio didengar: '{transcribed_text}'")
 
-                        print(f"[✓] Teks audio berjaya dikesan: '{transcribed_text}'")
+        # 5. Tunggu 2-4 saat baru taip apa yang didengar & klik Verify
+        print(f"[*] [Lapisan {layer_num}] Menunggu 2-4 saat sebelum menaip jawapan audio...")
+        human_delay(2.0, 4.0)
 
-                        resp_input = bframe.locator("#audio-response").first
-                        if resp_input.is_visible(timeout=3000):
-                            resp_input.fill(transcribed_text)
-                            human_delay(1.5, 4.5)
-                            bframe.locator("#recaptcha-verify-button").first.click(force=True)
-                            human_delay(1.0, 5.0)
+        resp_input = bframe.locator("#audio-response").first
+        if resp_input.is_visible(timeout=3000):
+            human_mouse_move_and_click(page, resp_input, pause_before=(0.5, 1.0))
+            resp_input.fill("")
+            _type_with_natural_typos(resp_input, transcribed_text)
+            human_delay(1.5, 2.8)
+            verify_btn = bframe.locator("#recaptcha-verify-button").first
+            human_mouse_move_and_click(page, verify_btn, pause_before=(0.6, 1.3))
+            human_delay(2.5, 4.0)
+            return True
+    except Exception as ae:
+        print(f"[*] Info percubaan audio [Lapisan {layer_num}]: {ae!r}")
+        try:
+            reload_btn = bframe.locator("#recaptcha-reload-button").first
+            if reload_btn.is_visible(timeout=2000):
+                human_mouse_move_and_click(page, reload_btn, pause_before=(1.0, 2.0))
+        except Exception:
+            pass
+    finally:
+        if os.path.exists(mp3_file):
+            os.remove(mp3_file)
+        if os.path.exists(wav_file):
+            os.remove(wav_file)
 
-                            token = get_recaptcha_token(page)
-                            if token:
-                                apply_recaptcha_token_to_page(page, token)
-                                return True
-                    finally:
-                        if os.path.exists(mp3_file):
-                            os.remove(mp3_file)
-                        if os.path.exists(wav_file):
-                            os.remove(wav_file)
-        except Exception as ae:
-            print(f"[*] Info percubaan audio: {ae}")
+    return False
 
+
+def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 5) -> bool:
+    """
+    Penyelesai Khusus dengan Fallback Pop-Up Captcha Berbilang Lapisan (Maksimum 5 Lapisan):
+    - Menyelesaikan lapisan semasa mengikut urutan manusiawi.
+    - Menyemak sama ada pop-up Captcha baharu muncul selepas Verify dan menyambung sehingga max 5 lapisan.
+    """
+    max_layers = max(5, int(max_attempts))
+    print(f"[*] [PENYELESAI CAPTCHA] Mod: {target_mode.upper()} (Fallback sehingga {max_layers} lapisan)...")
+
+    for layer in range(1, max_layers + 1):
+        print(f"[*] --- Memproses Lapisan Captcha #{layer}/{max_layers} ---")
+        _solve_single_captcha_layer(page, target_mode=target_mode, layer_num=layer)
+
+        # Semak token pengesahan selepas lapisan selesai
         token = get_recaptcha_token(page)
-        if token:
+        bframe_still_open = False
+        for frame in page.frames:
+            f_url = frame.url.lower()
+            if "recaptcha" in f_url and "bframe" in f_url and _is_bframe_challenge_open(frame):
+                bframe_still_open = True
+                break
+
+        if token and not bframe_still_open:
+            print(f"[✓] Captcha berjaya diselesaikan pada Lapisan #{layer} (tiada pop-up susulan)!")
             apply_recaptcha_token_to_page(page, token)
             return True
 
-        # Muat semula cabaran jika cubaan belum berjaya
-        try:
-            reload_btn = bframe.locator("#recaptcha-reload-button").first
-            if reload_btn.is_visible(timeout=3000):
-                reload_btn.click(force=True)
-                human_delay(1.5, 4.0)
-        except Exception:
-            pass
+        if bframe_still_open:
+            print(f"[!] Pop-up Captcha susulan dikesan selepas Lapisan #{layer}! Meneruskan ke lapisan seterusnya...")
+            human_delay(2.0, 3.0)
+
+    token = get_recaptcha_token(page)
+    if token:
+        apply_recaptcha_token_to_page(page, token)
+        return True
 
     return False
 
@@ -326,12 +543,18 @@ def run_step01_chromium(target_email: str) -> bool:
 
     saved_state = b2_session.load_b2_session_from_redis()
 
-    with Camoufox(headless=False, geoip=True, locale=FORCED_BROWSER_LOCALE) as browser:
+    with Camoufox(
+        headless=False,
+        os="windows",
+        geoip=True,
+        locale=FORCED_BROWSER_LOCALE,
+        humanize=True,
+        block_webrtc=True,
+        i_know_what_im_doing=True,
+    ) as browser:
         context_kwargs = {
-            "viewport": {"width": 1280, "height": 720},
             "locale": FORCED_BROWSER_LOCALE,
             "extra_http_headers": {"Accept-Language": "en-US,en;q=0.9"},
-            "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
         }
         if saved_state:
             context_kwargs["storage_state"] = saved_state
@@ -342,10 +565,11 @@ def run_step01_chromium(target_email: str) -> bool:
 
         try:
             # -------------------------------------------------------------
-            # [LAPISAN 0 (V6): SEMAK KUKI LAMA & AUTO LOG OUT SEBELUM DAFTAR]
+            # [LAPISAN 0 (V6): SEMAK KUKI LAMA, WARM-UP & AUTO LOG OUT]
             # -------------------------------------------------------------
             if saved_state:
                 b2_session.ensure_logged_out_before_signup(page, context, human_delay)
+                b2_session.warmup_session_naturally(page, human_delay)
 
             # -------------------------------------------------------------
             # [LAPISAN 1: PINTU MASUK & KESELAMATAN GERBANG]
@@ -434,9 +658,9 @@ def run_step01_chromium(target_email: str) -> bool:
             if not submit_btn.is_visible():
                 submit_btn = page.locator('button:has-text("Get Started Free"), input[value="Get Started Free"]').first
 
-            print("[*] Menekan butang 'Get Started Free'...")
-            submit_btn.click()
-            human_delay(2.5, 4.0)
+            print("[*] Menggerakkan tetikus & menekan butang 'Get Started Free'...")
+            human_mouse_move_and_click(page, submit_btn, pause_before=(3.0, 6.0))
+            human_delay(3.0, 6.0)
 
             print("[*] Memantau proses pendaftaran sehingga tiba di 'sign-up-thank-you' (had 180 saat)...")
             start_watchdog = time.time()
