@@ -31,6 +31,26 @@ def run_step01(page, target_email: str, email_handler, human_delay=None, human_t
     print("🚀 [LANGKAH 1 - V6] PENDAFTARAN MANUAL & PEMANTAUAN EMEL")
     print("=" * 75)
 
+    # Guard tambahan: jika dipanggil terus & sesi Backblaze masih log masuk, log keluar dahulu
+    try:
+        page.goto("https://secure.backblaze.com/b2_buckets.htm", wait_until="domcontentloaded", timeout=15000)
+        time.sleep(0.8)
+        if "user_signin.htm" not in str(page.url or "").lower() and "b2_buckets.htm" in str(page.url or "").lower():
+            print("[*] [STEP 01 GUARD] Sesi Backblaze lama masih aktif! Melog keluar sebelum menunggu emel...")
+            page.goto("https://secure.backblaze.com/signout.htm", wait_until="domcontentloaded", timeout=15000)
+            time.sleep(0.8)
+            keep_names = {"cf_clearance", "__cf_bm", "_cfuvid", "OptanonAlertBoxClosed", "OptanonConsent"}
+            preserved = [
+                c for c in page.context.cookies()
+                if not ("backblaze.com" in str(c.get("domain") or "").lower() and str(c.get("name") or "") not in keep_names)
+            ]
+            page.context.clear_cookies()
+            if preserved:
+                page.context.add_cookies(preserved)
+            print("[✓] [STEP 01 GUARD] Akaun lama dilog keluar sebelum menunggu pautan pengesahan.")
+    except Exception:
+        pass
+
     # 1. Pilih dan buka salah satu laman web tunggu
     standby_urls = [
         "https://braderdin.github.io/",

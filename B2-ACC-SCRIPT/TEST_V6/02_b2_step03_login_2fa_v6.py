@@ -144,45 +144,56 @@ def run_step03(page, target_email: str, b2_password: str, email_handler, human_d
         else:
             print(f"[✓] Medan emel sedia terisi: {val}")
 
-    # 2. Klik Butang 'Next' dengan pengesahan peralihan ke kotak kata laluan
+    def _wait_dom_ready_poll(check_fn, max_wait_s: float = 4.5) -> bool:
+        deadline = time.time() + max_wait_s
+        while time.time() < deadline:
+            try:
+                if check_fn():
+                    return True
+            except Exception:
+                pass
+            time.sleep(0.25)
+        return False
+
+    # 2. Klik Butang 'Next' dengan pengesahan peralihan pantas ke kotak kata laluan
     pass_field = page.locator('input[type="password"]:not(.hidden-password-field):visible, input#password-field:visible, input[name*="password" i]:visible').first
     next_btn = page.locator('button:visible:has-text("Next"), #submit-button:visible, input[type="submit"]:visible').first
 
-    if not pass_field.is_visible(timeout=1200) and next_btn.is_visible(timeout=5000):
+    if not pass_field.is_visible(timeout=400) and next_btn.is_visible(timeout=4000):
         print("[*] Mengklik butang 'Next'...")
         _human_bezier_click(page, next_btn)
-        _smart_pause(1.2, 2.2)
+        _wait_dom_ready_poll(lambda: pass_field.is_visible(timeout=150), max_wait_s=3.5)
 
-    # Semakan susulan jika klik pertama pada 'Next' belum membuka medan kata laluan
-    if not pass_field.is_visible(timeout=3500):
+    # Semakan susulan pantas jika klik pertama pada 'Next' belum membuka medan kata laluan
+    if not pass_field.is_visible(timeout=300):
         dismiss_cookie_banner_smart(page)
-        if next_btn.is_visible(timeout=2000):
+        if next_btn.is_visible(timeout=1000):
             print("[*] Mencuba klik semula 'Next' / tekan Enter...")
             _human_bezier_click(page, next_btn)
-            _smart_pause(0.8, 1.5)
-        if not pass_field.is_visible(timeout=2500) and email_field.is_visible(timeout=1000):
+            _wait_dom_ready_poll(lambda: pass_field.is_visible(timeout=150), max_wait_s=2.5)
+        if not pass_field.is_visible(timeout=300) and email_field.is_visible(timeout=600):
             email_field.press("Enter")
-            _smart_pause(1.2, 2.2)
+            _wait_dom_ready_poll(lambda: pass_field.is_visible(timeout=150), max_wait_s=2.5)
 
     # 3. Masukkan Kata Laluan
     try:
-        pass_field.wait_for(state="visible", timeout=8000)
+        pass_field.wait_for(state="visible", timeout=6000)
     except Exception:
         _solve_login_captcha_if_any(page, observer, resolve_turnstile, stage_tag="STEP03_PASSWORD_FIELD_CHECK")
-        pass_field.wait_for(state="visible", timeout=8000)
+        pass_field.wait_for(state="visible", timeout=6000)
 
     human_type(pass_field, b2_password)
-    _smart_pause(0.7, 1.4)
+    _smart_pause(0.35, 0.75)
 
-    # 4. Klik Log Masuk (Sign In)
+    # 4. Klik Log Masuk (Sign In) & kesan kotak 2FA atau papan pemuka segera
     signin_btn = page.locator('button:visible:has-text("Sign in"), button:visible:has-text("Sign In"), #submit-button:visible').first
     print("[*] Mengklik butang 'Sign In'...")
     _human_bezier_click(page, signin_btn)
-    try:
-        page.wait_for_load_state("networkidle", timeout=15000)
-    except Exception:
-        pass
-    _smart_pause(1.2, 2.4)
+    code_probe = page.locator('input[name="code"]:visible, input[id*="code" i]:visible, input[autocomplete="one-time-code"]:visible').first
+    _wait_dom_ready_poll(
+        lambda: code_probe.is_visible(timeout=150) or ("b2_buckets.htm" in str(page.url or "").lower()),
+        max_wait_s=6.5,
+    )
 
     # 5. Tunggu Kotak Input Kod 2FA Muncul di Skrin SEBELUM Meminta OTP dari Gmail
     print("[*] Menunggu kotak input kod 2FA muncul di skrin...")

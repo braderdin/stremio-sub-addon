@@ -229,46 +229,114 @@ def _launch_real_windows_edge(port: int = 9222):
     return pw, browser, context, page, None
 
 
-def _inspect_edge_logged_in_email(context) -> str:
-    """Membaca emel akaun aktif daripada kuki sesi Backblaze ('bz_sso' / 'bzsignedin') dalam Edge."""
+def _inspect_edge_logged_in_email(context, page=None) -> str:
+    """
+    Pengesan Sesi 2-Lapis (Kuki + Semakan Terus Halaman b2_buckets.htm):
+    Mengesan sama ada pelayar Edge masih log masuk ke mana-mana akaun Backblaze.
+    Memulangkan emel akaun aktif, atau '__UNKNOWN_LOGGED_IN__' jika sesi aktif tanpa teks emel.
+    """
+    detected_email = ""
+    has_auth_cookie = False
     try:
         cookies = context.cookies(["https://secure.backblaze.com", "https://www.backblaze.com"])
         cookie_map = {c.get("name"): c.get("value") for c in cookies}
-        if str(cookie_map.get("bzsignedin") or "").lower() != "true" and not cookie_map.get("bz_acct_auth"):
-            return ""
+        if (
+            str(cookie_map.get("bzsignedin") or "").lower() == "true"
+            or bool(cookie_map.get("bz_acct_auth"))
+            or bool(cookie_map.get("bz_sso"))
+            or bool(cookie_map.get("bz_session"))
+        ):
+            has_auth_cookie = True
         raw_sso = cookie_map.get("bz_sso") or ""
         if raw_sso:
             decoded = urllib.parse.unquote(raw_sso)
             sso_obj = json.loads(decoded)
-            return str(sso_obj.get("email") or "").strip().lower()
+            detected_email = str(sso_obj.get("email") or "").strip().lower()
+            if detected_email:
+                return detected_email
     except Exception:
         pass
-    return ""
+
+    # Semakan aktif pada papan pemuka sebenar supaya sesi HttpOnly/localStorage turut dikesan
+    if page is not None:
+        try:
+            page.goto("https://secure.backblaze.com/b2_buckets.htm", wait_until="domcontentloaded", timeout=20000)
+            time.sleep(random.uniform(0.8, 1.4))
+            cur_url = str(page.url or "").lower()
+            if "user_signin.htm" not in cur_url and (
+                "b2_buckets.htm" in cur_url or "app_keys.htm" in cur_url or "account_" in cur_url
+            ):
+                dom_info = page.evaluate(r"""() => {
+                    const txt = (document.body && document.body.innerText) || '';
+                    const m = txt.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+                    const hasSignout = Boolean(
+                        document.querySelector('a[href*="signout"], a[href*="logout"]')
+                        || /sign out|log out/i.test(txt)
+                    );
+                    return { email: m ? m[0].toLowerCase() : '', hasSignout };
+                }""")
+                if isinstance(dom_info, dict):
+                    if dom_info.get("email"):
+                        return str(dom_info["email"]).strip().lower()
+                    if dom_info.get("hasSignout"):
+                        return "__UNKNOWN_LOGGED_IN__"
+                return "__UNKNOWN_LOGGED_IN__"
+        except Exception:
+            pass
+
+    return "__UNKNOWN_LOGGED_IN__" if has_auth_cookie else ""
 
 
-def _smart_logout_previous_account(context, page, prev_email: str) -> None:
-    """Melog keluar akaun lama dalam Edge secara bersih sebelum mendaftar akaun baharu."""
-    print(f"[*] [AUTO LOGOUT V6] Mengesan sesi akaun sebelumnya ({prev_email}). Melog keluar dahulu...")
+def _smart_logout_previous_account(context, page, prev_email: str = "") -> None:
+    """Melog keluar akaun lama dalam Edge secara menyeluruh (signout.htm + kuki + storage) sebelum emel pengesahan."""
+    label = prev_email if prev_email and prev_email != "__UNKNOWN_LOGGED_IN__" else "akaun sebelumnya"
+    print(f"[*] [AUTO LOGOUT V6] Mengesan sesi aktif ({label}). Melog keluar dahulu sebelum emel pengesahan...")
+
+    for out_url in (
+        "https://secure.backblaze.com/signout.htm",
+        "https://www.backblaze.com/signout.htm",
+    ):
+        try:
+            page.goto(out_url, wait_until="domcontentloaded", timeout=15000)
+            time.sleep(random.uniform(0.7, 1.3))
+        except Exception:
+            pass
+
+    # Klik pautan Sign Out secara terus jika masih wujud pada DOM
     try:
-        page.goto("https://secure.backblaze.com/signout.htm", wait_until="domcontentloaded", timeout=20000)
-        time.sleep(random.uniform(1.0, 2.0))
+        signout_link = page.locator('a[href*="signout"]:visible, a:visible:has-text("Sign Out"), button:visible:has-text("Sign Out")').first
+        if signout_link.is_visible(timeout=1000):
+            signout_link.click(force=True)
+            time.sleep(random.uniform(0.8, 1.4))
     except Exception:
         pass
 
-    # Tapis keluar kuki identiti sesi lama (bz_*, JSESSIONID) sambil mengekalkan kuki WAF Cloudflare & OneTrust
+    # Kosongkan localStorage & sessionStorage pada domain Backblaze
+    for origin_url in ("https://secure.backblaze.com/user_signin.htm", "https://www.backblaze.com/"):
+        try:
+            page.goto(origin_url, wait_until="domcontentloaded", timeout=15000)
+            page.evaluate("""() => {
+                try { window.localStorage.clear(); } catch (_) {}
+                try { window.sessionStorage.clear(); } catch (_) {}
+            }""")
+        except Exception:
+            pass
+
+    # Tapis keluar semua kuki identiti sesi lama sambil mengekalkan kuki WAF Cloudflare & OneTrust
     try:
         all_cookies = context.cookies()
         preserved = []
-        session_prefixes = ("bz_", "bzsignedin", "JSESSIONID")
+        keep_names = {"cf_clearance", "__cf_bm", "_cfuvid", "OptanonAlertBoxClosed", "OptanonConsent"}
         for c in all_cookies:
             cname = str(c.get("name") or "")
-            if any(cname == p or cname.startswith(p) for p in session_prefixes):
+            cdomain = str(c.get("domain") or "").lower()
+            if "backblaze.com" in cdomain and cname not in keep_names:
                 continue
             preserved.append(c)
         context.clear_cookies()
         if preserved:
             context.add_cookies(preserved)
-        print(f"[✓] [AUTO LOGOUT V6] Sesi '{prev_email}' dibersihkan ({len(preserved)} kuki WAF dikekalkan).")
+        print(f"[✓] [AUTO LOGOUT V6] Sesi '{label}' berjaya dilog keluar ({len(preserved)} kuki WAF dikekalkan).")
     except Exception as e:
         print(f"[!] Info pembersihan kuki sesi lama: {e}")
 
@@ -290,20 +358,20 @@ def process_b2_account(acc_data: dict, active_page=None, active_context=None) ->
             print("[✓] [REAL EDGE V6] Menggunakan cap jari TLS/HTTP2 Microsoft Edge tulen (960x600).")
 
             # -------------------------------------------------------------
-            # LOGIK SESI KUKI EDGE PINTAR:
-            # 1) Jika kuki Edge sudah sah 2FA untuk target_email -> Terus ke Bucket!
-            # 2) Jika kuki Edge milik akaun lain -> Log keluar dahulu secara automatik!
+            # FALLBACK PINTAR SEBELUM MENUNGGU EMEL PENGESAHAN:
+            # 1) Jika Edge sudah log masuk untuk target_email -> Terus ke Bucket!
+            # 2) Jika Edge masih log masuk akaun lama / sesi lain -> Log out dahulu!
             # -------------------------------------------------------------
             skip_to_bucket = False
-            logged_in_email = _inspect_edge_logged_in_email(context)
+            logged_in_email = _inspect_edge_logged_in_email(context, page)
 
             if logged_in_email and logged_in_email == target_email.lower():
                 print(f"[✓] [SESI EDGE AKTIF] Kuki Edge untuk '{target_email}' sudah melepasi 2FA! Terus ke Bucket...")
                 page.goto("https://secure.backblaze.com/b2_buckets.htm", wait_until="domcontentloaded", timeout=25000)
-                time.sleep(random.uniform(1.0, 2.0))
+                time.sleep(random.uniform(0.8, 1.5))
                 if "b2_buckets.htm" in str(page.url or "").lower():
                     skip_to_bucket = True
-            elif logged_in_email and logged_in_email != target_email.lower():
+            elif logged_in_email:
                 _smart_logout_previous_account(context, page, logged_in_email)
 
             if not skip_to_bucket:
@@ -348,6 +416,9 @@ def process_b2_account(acc_data: dict, active_page=None, active_context=None) ->
             key_id, app_key = step05.run_step05(
                 page, key_name, human_delay, human_type
             )
+
+            # Log keluar secara bersih selepas kunci aplikasi disimpan supaya sesi berikutnya bermula segar
+            _smart_logout_previous_account(context, page, target_email)
 
             print(f"\n[🎉] TAHNIAH! Akaun [{acc_idx}] {target_email} selesai 100%!")
 

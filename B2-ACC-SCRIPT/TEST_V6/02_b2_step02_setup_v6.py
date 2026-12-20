@@ -223,23 +223,41 @@ def run_step02(page, activation_link: str, b2_password: str, human_delay, human_
         _clear_post_email_captcha_layers(target_page, observer, resolve_turnstile, stage_tag="STEP02_PASSWORD_NOT_VISIBLE")
         pass_input.wait_for(state="visible", timeout=12000)
 
+    def _fast_pause(min_s: float = 0.35, max_s: float = 0.85) -> None:
+        time.sleep(random.uniform(min_s, max_s))
+
+    def _wait_setup_transition(max_wait_s: float = 7.5) -> bool:
+        """Memantau pertukaran halaman sebenar selepas klik Create Account setiap 0.35s."""
+        deadline = time.time() + max_wait_s
+        while time.time() < deadline:
+            cur_u = str(target_page.url or "").lower()
+            if "account_setup.htm" not in cur_u:
+                return True
+            try:
+                if target_page.locator('#email-field:visible, input[name="code"]:visible').first.is_visible(timeout=150):
+                    return True
+            except Exception:
+                pass
+            time.sleep(0.35)
+        return "account_setup.htm" not in str(target_page.url or "").lower()
+
     human_type(pass_input, b2_password)
-    human_delay(1.0, 2.0)
+    _fast_pause(0.35, 0.75)
 
     confirm_input = target_page.locator('#create-account-reenter-password, input[type="password"]').nth(1)
-    if confirm_input.is_visible(timeout=3000):
+    if confirm_input.is_visible(timeout=2000):
         human_type(confirm_input, b2_password)
-        human_delay(1.0, 2.0)
+        _fast_pause(0.35, 0.75)
 
     # 2. Pilih Wilayah Storan US West (Fallback US East)
     try:
         region_select = target_page.locator('#storage-region-select, .ant-select-selection-search-input, .ant-select-selector').first
-        if region_select.is_visible(timeout=3000):
-            _organic_move_and_click(target_page, region_select, human_delay)
-            human_delay(1.2, 2.8)
+        if region_select.is_visible(timeout=2500):
+            _organic_move_and_click(target_page, region_select, lambda a, b: _fast_pause(0.25, 0.55))
+            _fast_pause(0.4, 0.85)
             us_west_option = target_page.locator('.ant-select-item-option-content:has-text("US West"), div[title*="US West" i]').first
-            if us_west_option.is_visible(timeout=4000):
-                _organic_move_and_click(target_page, us_west_option, human_delay)
+            if us_west_option.is_visible(timeout=3000):
+                _organic_move_and_click(target_page, us_west_option, lambda a, b: _fast_pause(0.25, 0.5))
                 print("[✓] Wilayah US West dipilih.")
             else:
                 print("[ℹ] Pilihan US West tidak wujud, kekal pada lalai (US East).")
@@ -247,40 +265,46 @@ def run_step02(page, activation_link: str, b2_password: str, human_delay, human_
     except Exception as e:
         print(f"[!] Pemilihan wilayah: {e}")
 
-    # 3. Tandakan Checkbox Terma (Terms of Service)
+    # 3. Tandakan Checkbox Terma (Terms of Service) & sahkan berjaya ditanda
     print("[*] Menandakan persetujuan Terma Perkhidmatan...")
     tos_checkbox = target_page.locator('.ant-checkbox-input, input[type="checkbox"]').first
     try:
         if not tos_checkbox.is_checked():
             tos_checkbox.check(force=True)
     except Exception:
-        tos_label = target_page.locator('.ant-checkbox, label:has-text("Terms of Service")').first
-        _organic_move_and_click(target_page, tos_label, human_delay)
-    human_delay(1.2, 3.0)
-
-    # 4. Hantar Borang Create Account
-    create_btn = target_page.locator('button[type="submit"]:has-text("Create Account"), button:has-text("Create Account")').first
-    create_btn.wait_for(state="visible", timeout=10000)
-    _organic_move_and_click(target_page, create_btn, human_delay)
+        pass
     try:
-        target_page.wait_for_load_state("networkidle", timeout=15000)
+        if not tos_checkbox.is_checked():
+            tos_label = target_page.locator('.ant-checkbox, label:has-text("Terms of Service")').first
+            _organic_move_and_click(target_page, tos_label, lambda a, b: _fast_pause(0.25, 0.5))
     except Exception:
         pass
-    human_delay(2.0, 4.0)
-    if _has_recaptcha_or_security_gate(target_page):
+    _fast_pause(0.35, 0.75)
+
+    # 4. Hantar Borang Create Account & sahkan peralihan halaman sebenar
+    create_btn = target_page.locator('button[type="submit"]:has-text("Create Account"), button:has-text("Create Account")').first
+    create_btn.wait_for(state="visible", timeout=8000)
+    _organic_move_and_click(target_page, create_btn, lambda a, b: _fast_pause(0.3, 0.65))
+
+    transitioned = _wait_setup_transition(max_wait_s=7.5)
+    if not transitioned and _has_recaptcha_or_security_gate(target_page):
         print("[!] Pop-up Captcha/Turnstile dikesan selepas klik 'Create Account'! Menyelesaikan...")
         step01_cap.resolve_cloudflare_turnstile(target_page, max_retries=3)
         step01_cap.solve_captcha_target(target_page, target_mode="signup", max_attempts=5)
-        human_delay(2.0, 4.0)
+        transitioned = _wait_setup_transition(max_wait_s=6.0)
 
-    # Semak jika butang Create Account tidak respon (masih berada di account_setup.htm)
-    if "account_setup.htm" in str(target_page.url or "").lower() and create_btn.is_visible(timeout=1500):
-        print("[!] Halaman masih di account_setup.htm selepas klik Create Account — memeriksa dengan VLM...")
+    # Semak pantas jika halaman masih di account_setup.htm: cuba klik semula terus dahulu sebelum VLM
+    if not transitioned and "account_setup.htm" in str(target_page.url or "").lower() and create_btn.is_visible(timeout=1000):
+        print("[!] Halaman masih di account_setup.htm — mencuba klik semula 'Create Account'...")
+        _organic_move_and_click(target_page, create_btn, lambda a, b: _fast_pause(0.25, 0.55))
+        transitioned = _wait_setup_transition(max_wait_s=6.5)
+
+    if not transitioned and "account_setup.htm" in str(target_page.url or "").lower() and create_btn.is_visible(timeout=1000):
+        print("[!] Masih di account_setup.htm — memeriksa dengan VLM...")
         vlm_sub = observer.inspect_setup_or_2fa_screen(target_page, stage_name="STEP02_CREATE_BTN_CHECK")
         if vlm_sub.get("ok") and vlm_sub.get("data", {}).get("page_state") == "ACCOUNT_SETUP_PASSWORD_FORM":
-            print("[*] Mencuba klik semula 'Create Account' selepas pemerhatian VLM...")
-            _organic_move_and_click(target_page, create_btn, human_delay)
-            human_delay(2.5, 4.5)
+            _organic_move_and_click(target_page, create_btn, lambda a, b: _fast_pause(0.25, 0.55))
+            _wait_setup_transition(max_wait_s=6.5)
 
     print("[✓] Borang Create Account berjaya dihantar.")
     return target_page
