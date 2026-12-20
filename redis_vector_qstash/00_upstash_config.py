@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 BASE_DIR = Path("/home/braderdin/stremio-sub-addon/redis_vector_qstash")
 KEY_OUTPUT_DIR = BASE_DIR / "key_output"
 EMAIL_ENV_PATH = KEY_OUTPUT_DIR / "email.env"
-OUTPUT_ENV_PATH = BASE_DIR / "upstash_acc.env"
+OUTPUT_ENV_PATH = KEY_OUTPUT_DIR / "upstash_acc.env"
 TEMP_DIR = BASE_DIR / "temp"
 B2_ENV_FALLBACK = Path("/home/braderdin/stremio-sub-addon/B2-ACC-SCRIPT/.env")
 

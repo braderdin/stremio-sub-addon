@@ -55,7 +55,20 @@ def upsert_account_to_env(
     """
     target_path.parent.mkdir(parents=True, exist_ok=True)
     pfx = acc_spec.get("env_prefix") or acc_spec["index"]
-    new_block = format_account_env_block(acc_spec, credentials)
+
+    # Gabungkan dengan nilai sedia ada dalam fail .env supaya kemas kini satu-persatu tidak memadam kunci lain
+    merged_for_account: Dict[str, str] = {}
+    if target_path.exists():
+        existing_map = cfg.parse_env_file_clean(target_path)
+        for logical_k, env_var_name in (acc_spec.get("env_keys") or {}).items():
+            old_val = existing_map.get(env_var_name, "").strip()
+            if old_val:
+                merged_for_account[logical_k] = old_val
+    for k, v in credentials.items():
+        if str(v or "").strip():
+            merged_for_account[k] = str(v).strip()
+
+    new_block = format_account_env_block(acc_spec, merged_for_account)
 
     existing = target_path.read_text(encoding="utf-8") if target_path.exists() else ""
 

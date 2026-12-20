@@ -31,18 +31,22 @@ writer_mod = importlib.import_module("06_upstash_env_writer")
 
 
 def run_single_account_pipeline(context, page, acc_spec: Dict[str, Any]) -> Dict[str, str]:
-    """Menjalankan aliran penuh Langkah 1-15 bagi satu akaun Upstash."""
+    """Menjalankan aliran penuh Langkah 1-15 & terus kemas kini key_output/upstash_acc.env selepas setiap kunci."""
     auth_mod.register_or_login_upstash_account(context, page, acc_spec)
-    redis_creds = redis_mod.create_and_extract_redis(page, acc_spec)
-    vector_creds = vector_mod.create_and_extract_vector(page, acc_spec)
-    qstash_creds = qstash_mod.extract_qstash_us_region(page, acc_spec)
-
     merged_creds: Dict[str, str] = {}
-    merged_creds.update(redis_creds)
-    merged_creds.update(vector_creds)
-    merged_creds.update(qstash_creds)
 
+    redis_creds = redis_mod.create_and_extract_redis(page, acc_spec)
+    merged_creds.update(redis_creds)
     writer_mod.upsert_account_to_env(acc_spec, merged_creds, target_path=cfg.OUTPUT_ENV_PATH)
+
+    vector_creds = vector_mod.create_and_extract_vector(page, acc_spec)
+    merged_creds.update(vector_creds)
+    writer_mod.upsert_account_to_env(acc_spec, merged_creds, target_path=cfg.OUTPUT_ENV_PATH)
+
+    qstash_creds = qstash_mod.extract_qstash_us_region(page, acc_spec)
+    merged_creds.update(qstash_creds)
+    writer_mod.upsert_account_to_env(acc_spec, merged_creds, target_path=cfg.OUTPUT_ENV_PATH)
+
     auth_mod.ensure_clean_logged_out_session(context, page)
     return merged_creds
 

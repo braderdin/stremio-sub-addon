@@ -135,37 +135,37 @@ def human_click_element(page, locator) -> bool:
             return False
 
 
-def save_step_failure_bundle(page, stage_tag: str) -> Dict[str, str]:
-    """Menyimpan snapshot .png, .html, dan .json sebelum berhenti apabila langkah gagal."""
-    cfg.TEMP_DIR.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(tz=MYT).strftime("%Y%m%d_%H%M%S")
-    png_p = cfg.TEMP_DIR / f"upstash_{stage_tag}_{ts}.png"
-    html_p = cfg.TEMP_DIR / f"upstash_{stage_tag}_{ts}.html"
-    json_p = cfg.TEMP_DIR / f"upstash_{stage_tag}_{ts}.json"
+def save_step_failure_bundle(page, stage_tag: str) -> None:
+    """Menyimpan 1 .html, 1 .json lengkap, dan 1 .jpg mampat (menimpa fail sama tanpa duplikasi)."""
+    try:
+        cfg.TEMP_DIR.mkdir(parents=True, exist_ok=True)
+        html_path = cfg.TEMP_DIR / "gemini_ref_dom.html"
+        json_path = cfg.TEMP_DIR / "gemini_ref_state.json"
+        jpg_path = cfg.TEMP_DIR / "gemini_ref_screen.jpg"
 
-    try:
-        page.screenshot(path=str(png_p), full_page=False)
-    except Exception:
-        pass
-    try:
-        html_p.write_text(page.content()[:300000], encoding="utf-8")
-    except Exception:
-        pass
-    try:
-        meta = page.evaluate(
-            """() => ({
+        html_path.write_text(page.content(), encoding="utf-8")
+        page.screenshot(path=str(jpg_path), type="jpeg", quality=60, full_page=False)
+
+        info = page.evaluate("""() => {
+            const links = Array.from(document.querySelectorAll('a[href]'))
+                .map(a => ({text: (a.innerText || '').trim().slice(0, 80), href: a.getAttribute('href') || ''}))
+                .filter(x => x.href.includes('/redis') || x.href.includes('/vector') || x.href.includes('/qstash'));
+            const monacoVals = (window.monaco && window.monaco.editor && window.monaco.editor.getModels)
+                ? window.monaco.editor.getModels().map(m => m.getValue())
+                : [];
+            return {
                 url: window.location.href,
-                title: document.title || '',
-                body_preview: (document.body && document.body.innerText || '').trim().slice(0, 1000)
-            })"""
-        )
-        json_p.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
-    except Exception:
-        pass
-
-    print(f"[🔍] [SNAPSHOT GAGAL] Disimpan: {png_p.name}, {html_p.name}, {json_p.name}")
-    return {"png": str(png_p), "html": str(html_p), "json": str(json_p)}
-
+                title: document.title,
+                service_links: links.slice(0, 30),
+                monaco_models: monacoVals,
+                body_text: ((document.body && document.body.innerText) || '').slice(0, 6000)
+            };
+        }""")
+        info["stage_tag"] = stage_tag
+        json_path.write_text(json.dumps(info, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"[📦] [RUJUKAN GEMINI] Dikemas kini (3 fail tunggal): gemini_ref_dom.html, gemini_ref_state.json, gemini_ref_screen.jpg")
+    except Exception as exc:
+        print(f"[*] Amaran simpan rujukan Gemini ({stage_tag}): {exc}")
 
 def resolve_upstash_challenges_and_verify(page, stage_tag: str = "UPSTASH_AUTH") -> None:
     """
@@ -418,6 +418,37 @@ def _fill_6digit_verification_code(page, otp_code: str) -> None:
     human_click_element(page, submit_btn)
 
 
+def refresh_and_dismiss_popups(page) -> None:
+    """Refresh halaman setiap kali bertukar paparan (hilangkan Save Password form) & tutup sepanduk kuki (X)."""
+    try:
+        page.reload(wait_until="domcontentloaded", timeout=30000)
+        try:
+            page.wait_for_load_state("networkidle", timeout=12000)
+        except Exception:
+            pass
+        human_pause(1.8, 2.8)
+    except Exception:
+        pass
+
+    # Tekan butang X jika sepanduk kuki / notifikasi muncul
+    cookie_close_selectors = [
+        'button[aria-label*="close" i]:visible',
+        'button[aria-label*="dismiss" i]:visible',
+        '[class*="cookie" i] button:visible',
+        '[id*="cookie" i] button:visible',
+        'button:visible:has-text("Accept")',
+        'button:visible:has-text("Got it")',
+    ]
+    for sel in cookie_close_selectors:
+        try:
+            btn = page.locator(sel).first
+            if btn.is_visible(timeout=250):
+                btn.click(force=True)
+                human_pause(0.3, 0.6)
+        except Exception:
+            pass
+
+
 def _is_on_upstash_dashboard(page) -> bool:
     """Menyemak sama ada pelayar sudah berada di papan pemuka Upstash (URL atau elemen DOM)."""
     cur_u = str(page.url or "").lower()
@@ -559,13 +590,29 @@ def register_or_login_upstash_account(context, page, acc_spec: Dict[str, Any]) -
 
     resolve_upstash_challenges_and_verify(page, stage_tag="BEFORE_SIGNUP_CLICK")
 
-    signup_btn = page.locator('button[type="submit"]:visible, button:visible:has-text("Sign Up")').first
-    signup_btn.wait_for(state="visible", timeout=8000)
+    # Jika sesi Login terdahulu baru selesai redirect ke papan pemuka, teruskan tanpa mencari Sign Up
+    if _is_on_upstash_dashboard(page):
+        refresh_and_dismiss_popups(page)
+        print(f"[✓] [LOGIN REDIRECT SELESAI] Akaun [{idx_str}] ({target_email}) sudah aktif di papan pemuka: {page.url}")
+        return True
+
+    signup_btn = page.locator(
+        'button[type="submit"]:visible, button:visible:has-text("Sign Up"), button:visible:has-text("Log In")'
+    ).first
+    try:
+        signup_btn.wait_for(state="visible", timeout=12000)
+    except Exception:
+        if _is_on_upstash_dashboard(page):
+            refresh_and_dismiss_popups(page)
+            return True
+        pass_input.press("Enter")
+        signup_btn = None
 
     # Set masa rujukan tepat pada saat menekan pendaftaran (MYT)
     otp_cutoff_ts = time.time()
-    print(f"[*] Menekan butang 'Sign Up' pada {otp_reader.fmt_myt(otp_cutoff_ts)}...")
-    human_click_element(page, signup_btn)
+    if signup_btn is not None:
+        print(f"[*] Menekan butang 'Sign Up' pada {otp_reader.fmt_myt(otp_cutoff_ts)}...")
+        human_click_element(page, signup_btn)
 
     otp_text_loc = page.get_by_text(re.compile(r"6 digit verification code|verification code sent", re.IGNORECASE)).first
     otp_box_loc = page.locator('input[maxlength="1"]:visible').first
@@ -625,7 +672,7 @@ def register_or_login_upstash_account(context, page, acc_spec: Dict[str, Any]) -
             save_step_failure_bundle(page, f"acc{idx_str}_post_otp_home_missing")
             raise RuntimeError(f"Pelayar tidak beralih ke console.upstash.com/home selepas hantar OTP ({page.url}).")
 
-    human_pause(1.0, 1.8)
+    refresh_and_dismiss_popups(page)
     print(f"[✓] [BERJAYA] Akaun [{idx_str}] ({target_email}) berjaya masuk ke papan pemuka: {page.url}")
     return True
 

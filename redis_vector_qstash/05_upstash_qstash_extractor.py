@@ -52,18 +52,18 @@ def extract_qstash_us_region(page, acc_spec: Dict[str, Any]) -> Dict[str, str]:
     q_label = acc_spec["qstash_name"]
 
     print(f"\n---> [LANGKAH 15 QSTASH] Mengambil Kunci {q_label} (US Region / US-EAST-1)...")
-    page.goto("https://console.upstash.com/qstash", wait_until="domcontentloaded", timeout=25000)
-    auth_mod.human_pause(1.0, 1.8)
+    page.goto("https://console.upstash.com/qstash", wait_until="domcontentloaded", timeout=35000)
+    auth_mod.refresh_and_dismiss_popups(page)
 
     us_region_card = page.locator(
         'a:visible:has-text("US Region"), div[role="button"]:visible:has-text("US Region"), '
         'tr:visible:has-text("US Region"), div:visible:has-text("US-EAST-1")'
     ).first
     try:
-        if us_region_card.is_visible(timeout=4000):
+        if us_region_card.is_visible(timeout=5000):
             print("[*] Memilih QStash US Region (AWS US-EAST-1)...")
             auth_mod.human_click_element(page, us_region_card)
-            auth_mod.human_pause(1.0, 1.8)
+            auth_mod.refresh_and_dismiss_popups(page)
     except Exception:
         pass
 
@@ -74,14 +74,35 @@ def extract_qstash_us_region(page, acc_spec: Dict[str, Any]) -> Dict[str, str]:
             break
         time.sleep(0.4)
 
-    revealed_txt = redis_mod._reveal_and_read_connect_env(page)
-    creds = _parse_qstash_credentials(revealed_txt)
+    creds = {"QSTASH_URL": "", "QSTASH_TOKEN": "", "QSTASH_CURRENT_SIGNING_KEY": "", "QSTASH_NEXT_SIGNING_KEY": ""}
+    for attempt in range(1, 6):
+        revealed_txt = redis_mod._reveal_and_read_connect_env(page, dump_tag=f"acc{idx_str}_qstash_try{attempt}")
+        parsed_q = _parse_qstash_credentials(revealed_txt)
+        for k, v in parsed_q.items():
+            if v:
+                creds[k] = v
 
+        if all(creds.values()):
+            break
+
+        us_txt = page.get_by_text("US Region", exact=True).first
+        if us_txt.is_visible(timeout=1000):
+            auth_mod.human_click_element(page, us_txt)
+            auth_mod.human_pause(1.5, 2.5)
+        else:
+            auth_mod.human_pause(1.0, 1.6)
+
+    if not all(creds.values()):
+        raw_q = redis_mod._extract_from_dom_and_react_state(page)
+        p_q = _parse_qstash_credentials(raw_q)
+        for k, v in p_q.items():
+            if v and not creds.get(k):
+                creds[k] = v
     if not all(creds.values()):
         auth_mod.save_step_failure_bundle(page, f"acc{idx_str}_qstash_extract_incomplete")
         raise RuntimeError(f"Gagal mengekstrak kunci penuh QStash US Region untuk {q_label}: {creds}")
 
-    print(f"[✓] [QSTASH] 4 kunci berjaya diekstrak: {creds['QSTASH_URL']}")
+    print(f"[✓] [QSTASH] Keempat-empat kunci terus diekstrak: {creds['QSTASH_URL']}")
     return creds
 
 
