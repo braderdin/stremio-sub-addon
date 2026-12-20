@@ -338,8 +338,8 @@ def ensure_clean_logged_out_session(context, page) -> None:
     if "/auth/" not in cur_url:
         try:
             avatar_btn = page.locator(
-                'header button:last-of-type, button[aria-haspopup="menu"]:visible'
-            ).last
+                'button[data-track="Account menu"]:visible, button[role="profile"]:visible, header button:last-of-type'
+            ).first
             if avatar_btn.is_visible(timeout=2000):
                 avatar_btn.click(force=True)
                 human_pause(0.5, 1.0)
@@ -418,12 +418,30 @@ def _fill_6digit_verification_code(page, otp_code: str) -> None:
     human_click_element(page, submit_btn)
 
 
-def _login_existing_account(page, target_email: str, password: str) -> bool:
-    """Sandaran log masuk terus di /auth/sign-in jika emel telah berdaftar sebelum ini."""
-    print(f"[*] [FALLBACK LOGIN] Mencuba log masuk terus bagi akaun sedia ada: {target_email}...")
-    page.goto("https://console.upstash.com/auth/sign-in", wait_until="domcontentloaded", timeout=25000)
-    human_pause(0.8, 1.5)
-    resolve_upstash_challenges_and_verify(page, stage_tag="FALLBACK_LOGIN_PAGE")
+def _is_on_upstash_dashboard(page) -> bool:
+    """Menyemak sama ada pelayar sudah berada di papan pemuka Upstash (URL atau elemen DOM)."""
+    cur_u = str(page.url or "").lower()
+    if "console.upstash.com/home" in cur_u or ("console.upstash.com/" in cur_u and "/auth/" not in cur_u):
+        return True
+    try:
+        return page.locator('[data-testid="nav-home"], a[href="/redis"], button[data-track="Account menu"]').first.is_visible(timeout=150)
+    except Exception:
+        return False
+
+
+def _attempt_login_first(page, target_email: str, password: str) -> str:
+    """
+    Cuba log masuk dahulu di /auth/sign-in sebelum memulakan pendaftaran baharu:
+    - 'LOGGED_IN'      -> Akaun sudah wujud & berjaya terus ke papan pemuka!
+    - 'OTP_REQUIRED'   -> Akaun wujud tetapi meminta kod pengesahan 6-digit.
+    - 'NO_ACCOUNT'     -> Akaun belum berdaftar (teruskan ke Sign Up).
+    """
+    print(f"[*] [SEMAK LOGIN DAHULU] Mencuba log masuk sedia ada bagi: {target_email}...")
+    if "/auth/sign-in" not in str(page.url or "").lower():
+        page.goto("https://console.upstash.com/auth/sign-in", wait_until="domcontentloaded", timeout=25000)
+        human_pause(0.8, 1.4)
+
+    resolve_upstash_challenges_and_verify(page, stage_tag="PRE_LOGIN_CHECK")
 
     email_in = page.locator('input[type="email"]:visible, input[name="email"]:visible').first
     pass_in = page.locator('input[type="password"]:visible, input[name="password"]:visible').first
@@ -434,26 +452,62 @@ def _login_existing_account(page, target_email: str, password: str) -> bool:
     pass_in.fill("")
     human_type_natural(pass_in, password, allow_typo=False)
 
-    resolve_upstash_challenges_and_verify(page, stage_tag="FALLBACK_BEFORE_LOGIN_CLICK")
+    resolve_upstash_challenges_and_verify(page, stage_tag="BEFORE_PRE_LOGIN_CLICK")
+
+    login_click_ts = time.time()
     login_btn = page.locator('button[type="submit"]:visible, button:visible:has-text("Log In")').first
+    login_btn.wait_for(state="visible", timeout=8000)
+    print(f"[*] Menekan butang 'Log In' pada {otp_reader.fmt_myt(login_click_ts)}...")
     human_click_element(page, login_btn)
+
+    not_found_loc = page.get_by_text(
+        re.compile(r"couldn'?t find|not found|no account|does not exist|invalid email|user not found|incorrect", re.IGNORECASE)
+    ).first
+    otp_text_loc = page.get_by_text(re.compile(r"6 digit verification code|verification code", re.IGNORECASE)).first
+    otp_box_loc = page.locator('input[maxlength="1"]:visible').first
+    otp_prompt_loc = otp_text_loc.or_(otp_box_loc).first
 
     deadline = time.time() + 18.0
     while time.time() < deadline:
-        cur_u = str(page.url or "").lower()
-        if "console.upstash.com/home" in cur_u or ("console.upstash.com/" in cur_u and "/auth/" not in cur_u):
-            print(f"[✓] [FALLBACK LOGIN] Berjaya masuk ke papan pemuka: {page.url}")
-            return True
+        if _is_on_upstash_dashboard(page):
+            print(f"[✓] [LOGIN BERJAYA] Akaun '{target_email}' sudah wujud & terus masuk ke papan pemuka!")
+            return "LOGGED_IN"
+        try:
+            if not_found_loc.is_visible(timeout=150):
+                print(f"[ℹ] Akaun '{target_email}' belum wujud di Upstash — beralih ke pendaftaran baharu...")
+                return "NO_ACCOUNT"
+        except Exception:
+            pass
+        try:
+            if otp_prompt_loc.is_visible(timeout=150):
+                print("[*] Akaun meminta kod 6-digit semasa Log In. Mengambil kod baharu...")
+                otp_code = otp_reader.wait_for_upstash_otp(
+                    target_email=target_email,
+                    min_timestamp_utc=login_click_ts,
+                    timeout_seconds=300,
+                    poll_interval=10,
+                )
+                _fill_6digit_verification_code(page, otp_code)
+                d_end = time.time() + 45.0
+                while time.time() < d_end:
+                    if _is_on_upstash_dashboard(page):
+                        return "LOGGED_IN"
+                    time.sleep(0.35)
+        except Exception:
+            pass
         time.sleep(0.35)
-    return False
+
+    if _is_on_upstash_dashboard(page):
+        return "LOGGED_IN"
+    return "NO_ACCOUNT"
 
 
 def register_or_login_upstash_account(context, page, acc_spec: Dict[str, Any]) -> bool:
     """
-    Aliran lengkap Langkah 1-8 Upstash:
-    1. Pastikan sesi lama bersih.
-    2. Buka /auth/sign-in -> klik 'Create an account' -> isi Email & Password -> Turnstile/Audio -> 'Sign Up'.
-    3. Tunggu kod OTP 6-digit dari Gmail -> isi 6 kotak -> klik 'Submit'.
+    Aliran Pintar Langkah 1-8 Upstash:
+    1. Bersihkan sesi lama & cuba Log In dahulu (jika akaun sudah disahkan 2FA sebelum ini).
+    2. Jika tiada akaun -> klik 'Create an account' -> isi Email & Password -> klik 'Sign Up'.
+    3. Kunci masa tepat selepas klik 'Sign Up' (paparan MYT) -> ambil kod 6-digit baharu -> Submit.
     4. Sahkan tiba di https://console.upstash.com/home.
     """
     target_email = acc_spec["email"]
@@ -461,14 +515,20 @@ def register_or_login_upstash_account(context, page, acc_spec: Dict[str, Any]) -
     idx_str = acc_spec["index"]
 
     print("\n" + "=" * 72)
-    print(f"🔐 [LANGKAH 1-8 UPSTASH] Pendaftaran Akaun [{idx_str}]: {target_email}")
+    print(f"🔐 [LANGKAH 1-8 UPSTASH] Pengesahan Akaun [{idx_str}]: {target_email}")
     print("=" * 72)
 
     ensure_clean_logged_out_session(context, page)
 
-    # Langkah 1-2: Klik 'Create an account' di halaman sign-in
+    # Langkah 1: Cuba Log In dahulu jika akaun sudah tercipta sebelum ini
+    login_status = _attempt_login_first(page, target_email, password)
+    if login_status == "LOGGED_IN":
+        human_pause(0.8, 1.5)
+        return True
+
+    # Langkah 2: Tiada akaun -> Klik 'Create an account' untuk pendaftaran baharu
     create_acc_link = page.locator('a:visible:has-text("Create an account"), button:visible:has-text("Create an account")').first
-    if create_acc_link.is_visible(timeout=5000):
+    if create_acc_link.is_visible(timeout=4000):
         print("[*] Mengklik pautan 'Create an account'...")
         human_click_element(page, create_acc_link)
         human_pause(0.8, 1.5)
@@ -489,7 +549,7 @@ def register_or_login_upstash_account(context, page, acc_spec: Dict[str, Any]) -
         save_step_failure_bundle(page, f"acc{idx_str}_signup_form_missing")
         raise RuntimeError(f"Medan borang Sign Up Upstash tidak ditemui: {exc}") from exc
 
-    print(f"[*] Mengisi emel pendaftaran: {target_email}")
+    print(f"[*] Mengisi emel pendaftaran baharu: {target_email}")
     email_input.fill("")
     human_type_natural(email_input, target_email, allow_typo=False)
 
@@ -497,28 +557,24 @@ def register_or_login_upstash_account(context, page, acc_spec: Dict[str, Any]) -
     pass_input.fill("")
     human_type_natural(pass_input, password, allow_typo=False)
 
-    # Selesaikan Turnstile / Audio Captcha sebelum menekan butang Sign Up jika muncul
     resolve_upstash_challenges_and_verify(page, stage_tag="BEFORE_SIGNUP_CLICK")
-
-    # Kunci cap waktu sebelum menghantar borang supaya hanya emel OTP baharu diterima
-    otp_cutoff_ts = time.time()
 
     signup_btn = page.locator('button[type="submit"]:visible, button:visible:has-text("Sign Up")').first
     signup_btn.wait_for(state="visible", timeout=8000)
-    print("[*] Menekan butang 'Sign Up'...")
+
+    # Set masa rujukan tepat pada saat menekan pendaftaran (MYT)
+    otp_cutoff_ts = time.time()
+    print(f"[*] Menekan butang 'Sign Up' pada {otp_reader.fmt_myt(otp_cutoff_ts)}...")
     human_click_element(page, signup_btn)
 
-    # Pemisah pemilih Playwright yang sah (elak RegExp flag SyntaxError)
     otp_text_loc = page.get_by_text(re.compile(r"6 digit verification code|verification code sent", re.IGNORECASE)).first
     otp_box_loc = page.locator('input[maxlength="1"]:visible').first
     otp_prompt_locator = otp_text_loc.or_(otp_box_loc).first
-    already_exists_locator = page.get_by_text(re.compile(r"already exists|already registered|in use", re.IGNORECASE)).first
 
     screen_state = "UNKNOWN"
     deadline = time.time() + 18.0
     while time.time() < deadline:
-        cur_u = str(page.url or "").lower()
-        if "console.upstash.com/home" in cur_u or ("console.upstash.com/" in cur_u and "/auth/" not in cur_u):
+        if _is_on_upstash_dashboard(page):
             screen_state = "HOME_READY"
             break
         try:
@@ -527,15 +583,8 @@ def register_or_login_upstash_account(context, page, acc_spec: Dict[str, Any]) -
                 break
         except Exception:
             pass
-        try:
-            if already_exists_locator.is_visible(timeout=150):
-                screen_state = "ALREADY_EXISTS"
-                break
-        except Exception:
-            pass
         time.sleep(0.35)
 
-    # Jika belum beralih, semak jika Turnstile/Audio muncul selepas klik Sign Up
     if screen_state == "UNKNOWN":
         resolve_upstash_challenges_and_verify(page, stage_tag="AFTER_SIGNUP_CLICK")
         try:
@@ -543,13 +592,6 @@ def register_or_login_upstash_account(context, page, acc_spec: Dict[str, Any]) -
                 screen_state = "OTP_REQUIRED"
         except Exception:
             pass
-
-    if screen_state == "ALREADY_EXISTS":
-        print("[ℹ] Emel dikesan sudah berdaftar di Upstash — beralih ke log masuk terus...")
-        if _login_existing_account(page, target_email, password):
-            return True
-        save_step_failure_bundle(page, f"acc{idx_str}_fallback_login_failed")
-        raise RuntimeError(f"Gagal log masuk akaun sedia ada: {target_email}")
 
     if screen_state != "HOME_READY":
         if screen_state != "OTP_REQUIRED":
@@ -559,7 +601,7 @@ def register_or_login_upstash_account(context, page, acc_spec: Dict[str, Any]) -
                 save_step_failure_bundle(page, f"acc{idx_str}_otp_screen_missing")
                 raise RuntimeError(f"Skrin pengesahan 6-digit tidak muncul selepas Sign Up: {exc}") from exc
 
-        print("[*] Skrin pengesahan 6-digit aktif. Mengambil kod OTP daripada Gmail...")
+        print("[*] Skrin pengesahan 6-digit aktif. Mengambil kod OTP segar daripada Gmail...")
         otp_code = otp_reader.wait_for_upstash_otp(
             target_email=target_email,
             min_timestamp_utc=otp_cutoff_ts,
@@ -568,22 +610,23 @@ def register_or_login_upstash_account(context, page, acc_spec: Dict[str, Any]) -
         )
         _fill_6digit_verification_code(page, otp_code)
 
-        # Langkah 8: Sahkan ketibaan di https://console.upstash.com/home
-        dash_deadline = time.time() + 25.0
+        dash_deadline = time.time() + 45.0
         arrived = False
         while time.time() < dash_deadline:
-            cur_u = str(page.url or "").lower()
-            if "console.upstash.com/home" in cur_u or ("console.upstash.com/" in cur_u and "/auth/" not in cur_u):
+            if _is_on_upstash_dashboard(page):
                 arrived = True
                 break
             time.sleep(0.35)
+
+        if not arrived and _is_on_upstash_dashboard(page):
+            arrived = True
 
         if not arrived:
             save_step_failure_bundle(page, f"acc{idx_str}_post_otp_home_missing")
             raise RuntimeError(f"Pelayar tidak beralih ke console.upstash.com/home selepas hantar OTP ({page.url}).")
 
     human_pause(1.0, 1.8)
-    print(f"[✓] [BERJAYA] Akaun [{idx_str}] ({target_email}) berjaya log masuk ke: {page.url}")
+    print(f"[✓] [BERJAYA] Akaun [{idx_str}] ({target_email}) berjaya masuk ke papan pemuka: {page.url}")
     return True
 
 

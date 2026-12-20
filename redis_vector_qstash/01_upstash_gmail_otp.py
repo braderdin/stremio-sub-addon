@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Modul 01: Pembaca Kod OTP 6-Digit Upstash daripada Gmail (Enjin imap_tools terbukti dari B2)
-Menggunakan MailBox("imap.gmail.com").fetch(limit=15, reverse=True) untuk menangkap
-kod 6-digit Upstash tanpa terlepas emel akibat tapisan IMAP SEARCH atau Gmail +alias.
+Modul 01: Pembaca Kod OTP 6-Digit Upstash daripada Gmail (Enjin imap_tools)
+- Mengabaikan semua emel sebelum masa klik pendaftaran/log masuk (min_timestamp).
+- Memaparkan semua log masa dalam zon waktu Malaysia (MYT / UTC+8).
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import json
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -28,6 +28,12 @@ cfg = importlib.import_module("00_upstash_config")
 IMAP_HOST = "imap.gmail.com"
 GMAIL_USER = cfg.GMAIL_USER
 GMAIL_APP_PASS = cfg.GMAIL_APP_PASS.replace(" ", "").strip() if cfg.GMAIL_APP_PASS else ""
+MYT = timezone(timedelta(hours=8))
+
+
+def fmt_myt(ts: float, full: bool = True) -> str:
+    dt = datetime.fromtimestamp(ts, tz=MYT)
+    return dt.strftime("%Y-%m-%d %H:%M:%S MYT") if full else dt.strftime("%H:%M:%S MYT")
 
 
 def get_msg_timestamp(msg) -> float:
@@ -41,10 +47,7 @@ def get_msg_timestamp(msg) -> float:
 
 
 def is_target_recipient(target_email: str, msg) -> bool:
-    """
-    Memastikan emel diterima padan dengan alias aktif (+neocities001, dsb.):
-    Menyemak msg.to, headers (To, Delivered-To, X-Forwarded-To, Envelope-To), dan isi mesej.
-    """
+    """Memastikan emel diterima padan dengan alias aktif (+neocities001, dsb.)."""
     target = target_email.strip().lower()
 
     if getattr(msg, "to", None):
@@ -70,12 +73,10 @@ def extract_upstash_6digit_code(subject: str, content: str) -> Optional[str]:
     clean_text = clean_text.replace("&nbsp;", " ").replace("&#160;", " ")
     clean_text = re.sub(r"\s+", " ", clean_text).strip()
 
-    # 1. Padanan utama subjek: "611716 is your verification code"
     m_sub = re.search(r"\b(\d{6})\s+is\s+your\s+verification\s+code\b", subject or "", re.IGNORECASE)
     if m_sub:
         return m_sub.group(1)
 
-    # 2. Padanan pada kandungan mesej Upstash
     patterns = [
         r"verification\s+code\s+for\s+Upstash[^0-9]{0,60}\b(\d{6})\b",
         r"Verification\s+code[^0-9]{0,80}\b(\d{6})\b",
@@ -86,7 +87,6 @@ def extract_upstash_6digit_code(subject: str, content: str) -> Optional[str]:
         if m:
             return m.group(1)
 
-    # 3. Sandaran jika subjek menyebut Upstash / verification code
     if "upstash" in (subject or "").lower() or "verification code" in (subject or "").lower():
         m_any = re.search(r"\b(\d{6})\b", subject or "")
         if m_any:
@@ -108,42 +108,47 @@ def wait_for_upstash_otp(
     target_email: str,
     min_timestamp_utc: Optional[float] = None,
     timeout_seconds: int = 300,
-    poll_interval: int = 12,
+    poll_interval: int = 10,
 ) -> str:
     """
-    Memantau 15 emel terkini dalam INBOX Gmail menggunakan imap_tools.MailBox
-    sehingga kod OTP 6-digit Upstash untuk target_email ditemui.
+    Memantau emel terbaharu dalam INBOX Gmail selepas masa klik pendaftaran (MYT),
+    mengabaikan semua emel lama sebelum masa tersebut.
     """
     if not GMAIL_USER or not GMAIL_APP_PASS:
         raise ValueError("GMAIL_USER atau GMAIL_APP_PASS kosong dalam key_output/email.env")
 
-    start_time = min_timestamp_utc if min_timestamp_utc is not None else time.time()
-    cutoff_ts = start_time - 120.0  # Toleransi 120s untuk perbezaan jam pelayan mel
-    cutoff_str = datetime.fromtimestamp(cutoff_ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    click_ts = min_timestamp_utc if min_timestamp_utc is not None else time.time()
+    # Masa penampan 6 saat ke belakang semasa semakan emel kod 2FA
+    cutoff_ts = click_ts - 6.0
+    click_myt = fmt_myt(click_ts, full=True)
+    cutoff_myt = fmt_myt(cutoff_ts, full=True)
 
-    print(f"\n[*] [GMAIL OTP] Menunggu kod 6-digit Upstash untuk: {target_email}")
-    print(f"[*] [GMAIL OTP] Kunci Sesi: Mengabaikan emel sebelum {cutoff_str}")
-    print("[⏳] Menunggu 6 saat penampan sebelum semakan IMAP pertama...")
-    time.sleep(6.0)
+    print(f"\n[*] [GMAIL OTP] Menunggu kod 6-digit baharu untuk: {target_email}")
+    print(f"[*] [GMAIL OTP] Masa Klik Butang : {click_myt}")
+    print(f"[*] [GMAIL OTP] Had Penampan (-6s): {cutoff_myt} (abaikan emel lama sebelum waktu ini)")
+    print("[⏳] Menunggu 5 saat penampan sebelum semakan IMAP pertama...")
+    time.sleep(5.0)
 
     deadline = time.time() + timeout_seconds
     attempt = 1
     max_attempts = max(1, timeout_seconds // poll_interval)
 
     while time.time() < deadline:
+        now_myt = fmt_myt(time.time(), full=False)
         elapsed = int(timeout_seconds - (deadline - time.time()))
-        print(f"[⏳] Pusingan [{attempt}/{max_attempts}] ({elapsed}s/{timeout_seconds}s) - Menyemak 15 emel terkini di Gmail...")
+        print(f"[⏳] [{now_myt}] Pusingan [{attempt}/{max_attempts}] ({elapsed}s/{timeout_seconds}s) - Menyemak emel baharu...")
 
         try:
             with MailBox(IMAP_HOST).login(GMAIL_USER, GMAIL_APP_PASS, initial_folder="INBOX") as mailbox:
-                recent_messages = list(mailbox.fetch(limit=15, reverse=True))
+                recent_messages = list(mailbox.fetch(limit=10, reverse=True))
 
                 for msg in recent_messages:
-                    if not is_target_recipient(target_email, msg):
+                    msg_ts = get_msg_timestamp(msg)
+                    # Abaikan terus emel yang tiba sebelum waktu klik pendaftaran
+                    if not msg_ts or msg_ts < cutoff_ts:
                         continue
 
-                    msg_ts = get_msg_timestamp(msg)
-                    if msg_ts and msg_ts < cutoff_ts:
+                    if not is_target_recipient(target_email, msg):
                         continue
 
                     subj = str(getattr(msg, "subject", "") or "")
@@ -153,9 +158,9 @@ def wait_for_upstash_otp(
                     if "upstash" in sender or "upstash" in subj.lower() or "verification code" in subj.lower() or "upstash" in full_content.lower():
                         otp_code = extract_upstash_6digit_code(subj, full_content)
                         if otp_code:
-                            msg_time_str = time.strftime("%H:%M:%S", time.localtime(msg_ts)) if msg_ts else "N/A"
-                            print(f"   [🔍] Emel Upstash SAH diterima pada {msg_time_str} (Subjek: '{subj}')")
-                            print(f"[✓] [GMAIL OTP] Kod pengesahan SEGAR diekstrak untuk {target_email}: {otp_code}")
+                            msg_myt = fmt_myt(msg_ts, full=True)
+                            print(f"   [🔍] Emel OTP SAH diterima pada {msg_myt} (Subjek: '{subj}')")
+                            print(f"[✓] [GMAIL OTP] Kod pengesahan SEGAR diekstrak: {otp_code}")
                             return otp_code
         except Exception as exc:
             print(f"[!] Ralat semakan IMAP pusingan #{attempt} (cuba semula dalam {poll_interval}s): {exc}")
@@ -163,13 +168,13 @@ def wait_for_upstash_otp(
         attempt += 1
         time.sleep(poll_interval)
 
-    raise TimeoutError(f"Kod OTP 6-digit Upstash tidak diterima untuk {target_email} dalam {timeout_seconds}s.")
+    raise TimeoutError(f"Kod OTP 6-digit Upstash tidak diterima untuk {target_email} dalam {timeout_seconds}s selepas {cutoff_myt}.")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Upstash Gmail 6-Digit OTP Reader (imap_tools)")
+    parser = argparse.ArgumentParser(description="Upstash Gmail 6-Digit OTP Reader (MYT Strict Cutoff)")
     parser.add_argument("--dry-run", action="store_true", help="Uji penghurai OTP & sambungan IMAP Gmail.")
-    parser.add_argument("--check-imap", action="store_true", help="Log masuk sebenar ke IMAP Gmail untuk sahkan App Password.")
+    parser.add_argument("--check-imap", action="store_true", help="Log masuk sebenar ke IMAP Gmail.")
     args = parser.parse_args()
 
     if args.dry_run:
@@ -181,9 +186,8 @@ if __name__ == "__main__":
         print(json.dumps({
             "ok": True,
             "module": "01_upstash_gmail_otp",
-            "engine": "imap_tools.MailBox",
+            "timezone": "MYT (UTC+8)",
+            "current_time_myt": fmt_myt(time.time(), full=True),
             "parser_test_code": sample_code,
-            "gmail_user_ready": bool(GMAIL_USER),
-            "gmail_app_pass_ready": bool(GMAIL_APP_PASS),
             "imap_login_verified": imap_ok,
         }, indent=2, ensure_ascii=False))
