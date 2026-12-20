@@ -77,3 +77,7 @@ ondemand_title_packs/temp/staging_malay/
 sub_engine/archive/
 b2_account_ps2art_project/
 temp/
+redis_vector_qstash/key_output/
+redis_vector_qstash/00_b2_config.py
+redis_vector_qstash/.txt_archive/
+redis_vector_qstash/temp/
