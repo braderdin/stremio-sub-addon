@@ -28,8 +28,9 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-# Pengurus Sesi Redis & Bahasa en-US (V6)
+# Pengurus Sesi Redis, VLM Advisor & Bahasa en-US (V6)
 b2_session = importlib.import_module("b2_redis_session_v6")
+b2_advisor = importlib.import_module("b2_vlm_llm_advisor_v6")
 FORCED_BROWSER_LOCALE = b2_session.FORCED_BROWSER_LOCALE
 
 
@@ -146,13 +147,88 @@ def resolve_cloudflare_turnstile(page, max_retries: int = 15):
 
 
 # -------------------------------------------------------------
-# Enjin Automatik Pengecaman Suara & Fallback Captcha V2
+# Enjin Automatik Pengecaman Suara Pintar + Pengesan VLM 512px
 # -------------------------------------------------------------
+def _is_captcha_popup_visible_dom(page) -> bool:
+    """Menyemak secara pantas sama ada bframe cabaran gambar/audio masih terbuka pada DOM."""
+    for frame in page.frames:
+        f_url = (frame.url or "").lower()
+        if "recaptcha" in f_url and "bframe" in f_url:
+            try:
+                is_open = frame.evaluate(
+                    """() => {
+                        const sels = ['#audio-response', '.rc-audiochallenge', '#rc-imageselect', '.rc-doscaptcha-header'];
+                        for (const s of sels) {
+                            const el = document.querySelector(s);
+                            if (el) {
+                                const st = window.getComputedStyle(el);
+                                const r = el.getBoundingClientRect();
+                                if (st.display !== 'none' && st.visibility !== 'hidden' && r.width > 10 && r.height > 10) {
+                                    return true;
+                                }
+                            }
+                        }
+                        return false;
+                    }"""
+                )
+                if is_open:
+                    return True
+            except Exception:
+                continue
+    return False
+
+
+def _verify_captcha_cleared_with_vlm(page, target_mode: str, attempt: int) -> bool:
+    """
+    Mengambil snapshot selepas penyelesaian audio dan menelitinya dengan VLM 512px.
+    Memulangkan True jika pop-up Captcha sudah hilang/selesai (tidak perlu ulang percubaan).
+    """
+    token = get_recaptcha_token(page)
+    dom_popup_open = _is_captcha_popup_visible_dom(page)
+
+    if token and not dom_popup_open:
+        apply_recaptcha_token_to_page(page, token)
+        return True
+
+    try:
+        observer = b2_advisor.get_b2_observer()
+        if observer.enabled:
+            vlm_res = observer.inspect_captcha_screen(
+                page,
+                context_note=f"mode={target_mode}, post_audio_attempt={attempt}"
+            )
+            if vlm_res.get("ok"):
+                v_data = vlm_res.get("data") or {}
+                p_state = str(v_data.get("page_state") or "").upper()
+                cap_vis = v_data.get("captcha_visible")
+                ch_mode = str(v_data.get("challenge_mode") or "").upper()
+
+                if (
+                    p_state == "CAPTCHA_SOLVED_OR_CLEAR"
+                    or cap_vis is False
+                    or (ch_mode == "NONE" and not dom_popup_open)
+                ):
+                    print(f"[✓] [VLM CAPTCHA] Pop-up disahkan sudah hilang/selesai selepas cubaan #{attempt}!")
+                    if token:
+                        apply_recaptcha_token_to_page(page, token)
+                    return True
+
+                print(f"[!] [VLM CAPTCHA] Pop-up susulan masih dikesan (state={p_state}, mode={ch_mode}). Meneruskan...")
+                return False
+    except Exception as v_exc:
+        print(f"[*] Info semakan VLM Captcha: {v_exc}")
+
+    return bool(token and not dom_popup_open)
+
+
 def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 4) -> bool:
     """
-    Penyelesai Khusus Mengikut Sasaran:
-    - target_mode='gate'   -> Captcha pintu masuk (Security Check)
-    - target_mode='signup' -> Captcha borang pendaftaran (#emailRecaptcha)
+    Penyelesai Audio Pintar dengan Pemerhati Snapshot VLM 512px:
+    1. Jika kotak semak Captcha belum ditanda & pop-up belum terbuka -> klik kotak semak.
+    2. Jika pop-up gambar terbuka -> tunggu 1.5-2.5s, buat-buat klik 1-4 petak gambar
+       secara terus (tanpa Verify), tunggu 1-3s baru klik ikon telinga (audio).
+    3. Tunggu 1-3s sebelum muat turun audio, tunggu 1-3s lagi sebelum taip & Verify.
+    4. Ambil snapshot & teliti guna VLM: jika sudah hilang, terus tamat tanpa ulang 2-5 kali.
     """
     print(f"[*] [PENYELESAI CAPTCHA] Menangani cabaran mod: {target_mode.upper()}...")
 
@@ -178,15 +254,15 @@ def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 
                     anchor_frame = frame
                     break
 
-        # 2. Klik kotak semakan anchor jika belum hijau
-        if anchor_frame:
+        # 2. Klik kotak semakan anchor hanya jika pop-up cabaran belum terbuka
+        if anchor_frame and not _is_captcha_popup_visible_dom(page):
             try:
                 chk = anchor_frame.locator("#recaptcha-anchor, .recaptcha-checkbox").first
-                if chk.is_visible(timeout=3000):
+                if chk.is_visible(timeout=2500):
                     if chk.get_attribute("aria-checked") != "true":
                         print(f"[*] Mengklik kotak semak Captcha ({target_mode})...")
                         chk.click(force=True)
-                        human_delay(2.5, 4.0)
+                        human_delay(1.8, 3.0)
 
                     if chk.get_attribute("aria-checked") == "true":
                         print(f"[✓] Kotak semak {target_mode} disahkan hijau!")
@@ -196,15 +272,14 @@ def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 
             except Exception:
                 pass
 
-        # Semak jika token diperoleh terus dari DOM
         token = get_recaptcha_token(page)
-        if token:
+        if token and not _is_captcha_popup_visible_dom(page):
             apply_recaptcha_token_to_page(page, token)
             return True
 
         # 3. Cari bframe cabaran (ikon fon kepala / gambar)
         bframe = None
-        for _ in range(8):
+        for _ in range(6):
             for frame in page.frames:
                 f_url = frame.url.lower()
                 if "recaptcha" in f_url and "bframe" in f_url:
@@ -212,94 +287,120 @@ def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 
                     break
             if bframe:
                 break
-            page.wait_for_timeout(3000)
+            page.wait_for_timeout(1500)
 
         if not bframe:
-            page.wait_for_timeout(3000)
+            if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
+                return True
             continue
 
-        # 4. Percubaan Pintasan Audio
+        # 4. Mekanisme Pintar: Simulasi klik 1-4 gambar dahulu sebelum ikon telinga
         try:
-            audio_btn = bframe.locator("#recaptcha-audio-button").first
-            if audio_btn.is_visible(timeout=7000):
-                print("[*] Menekan butang audio reCAPTCHA (ikon fon kepala)...")
-                audio_btn.click(force=True)
-                human_delay(2.5, 4.0)
+            resp_input = bframe.locator("#audio-response").first
+            audio_already_open = False
+            try:
+                audio_already_open = resp_input.is_visible(timeout=800)
+            except Exception:
+                audio_already_open = False
 
-                dos_err = bframe.locator(".rc-doscaptcha-header, .rc-audiochallenge-error-message").first
-                if dos_err.is_visible(timeout=3000):
-                    print("[!] Google mengehadkan audio ('automated queries'). Memuat semula cabaran...")
-                    reload_btn = bframe.locator("#recaptcha-reload-button").first
-                    if reload_btn.is_visible(timeout=3000):
-                        reload_btn.click(force=True)
-                        human_delay(2.5, 4.0)
-                    continue
+            if not audio_already_open:
+                tiles = bframe.locator("td.rc-imageselect-tile")
+                tile_count = tiles.count()
+                if tile_count > 0:
+                    human_delay(1.5, 2.5)
+                    pick_n = min(tile_count, random.randint(1, 4))
+                    chosen_tiles = random.sample(range(tile_count), pick_n)
+                    print(f"[*] Pop-up gambar dikesan — buat-buat klik {pick_n} petak gambar (tanpa Verify)...")
+                    for t_idx in chosen_tiles:
+                        try:
+                            t_loc = tiles.nth(t_idx)
+                            if t_loc.is_visible(timeout=1000):
+                                t_loc.click(force=True)
+                                time.sleep(random.uniform(0.35, 0.85))
+                        except Exception:
+                            continue
 
-                audio_url = None
-                audio_el = bframe.locator(".rc-audiochallenge-tdownload-link, a[href*='payload/audio.mp3'], a[href*='audio']").first
-                if audio_el.is_visible(timeout=4000):
-                    audio_url = audio_el.get_attribute("href")
-                else:
-                    audio_src = bframe.locator("audio#player, #audio-source").first
-                    if audio_src.count() > 0:
-                        audio_url = audio_src.get_attribute("src")
+                print("[*] Menunggu 1-3 saat sebelum klik ikon telinga (audio)...")
+                human_delay(1.0, 3.0)
 
-                if audio_url:
-                    print("[+] Memuat turun audio MP3 dan menukar ke format WAV...")
-                    temp_dir = tempfile.gettempdir()
-                    mp3_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.mp3")
-                    wav_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.wav")
+                audio_btn = bframe.locator("#recaptcha-audio-button").first
+                if audio_btn.is_visible(timeout=5000):
+                    print("[*] Menekan butang audio reCAPTCHA (ikon fon kepala)...")
+                    audio_btn.click(force=True)
+                    human_delay(1.0, 3.0)
 
-                    try:
-                        req = urllib.request.Request(
-                            audio_url,
-                            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-                        )
-                        with urllib.request.urlopen(req) as resp, open(mp3_file, "wb") as f_out:
-                            f_out.write(resp.read())
+            dos_err = bframe.locator(".rc-doscaptcha-header, .rc-audiochallenge-error-message").first
+            if dos_err.is_visible(timeout=1500):
+                print("[!] Google mengehadkan audio ('automated queries'). Bertenang seketika...")
+                human_delay(5.0, 8.0)
+                reload_btn = bframe.locator("#recaptcha-reload-button").first
+                if reload_btn.is_visible(timeout=2000):
+                    reload_btn.click(force=True)
+                    human_delay(1.5, 3.0)
+                continue
 
-                        sound = pydub.AudioSegment.from_mp3(mp3_file)
-                        sound.export(wav_file, format="wav")
+            # 5. Tunggu 1-3 saat sebelum muat turun audio MP3
+            print("[*] Menunggu 1-3 saat sebelum memuat turun audio...")
+            human_delay(1.0, 3.0)
 
-                        recognizer = speech_recognition.Recognizer()
-                        with speech_recognition.AudioFile(wav_file) as src:
-                            audio_data = recognizer.record(src)
-                            transcribed_text = recognizer.recognize_google(audio_data)
+            audio_url = None
+            audio_el = bframe.locator(".rc-audiochallenge-tdownload-link, a[href*='payload/audio.mp3'], a[href*='audio']").first
+            if audio_el.is_visible(timeout=4000):
+                audio_url = audio_el.get_attribute("href")
+            else:
+                audio_src = bframe.locator("audio#player, #audio-source").first
+                if audio_src.count() > 0:
+                    audio_url = audio_src.get_attribute("src")
 
-                        print(f"[✓] Teks audio berjaya dikesan: '{transcribed_text}'")
+            if audio_url:
+                print("[+] Memuat turun audio MP3 dan menukar ke format WAV...")
+                temp_dir = tempfile.gettempdir()
+                mp3_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.mp3")
+                wav_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.wav")
 
-                        resp_input = bframe.locator("#audio-response").first
-                        if resp_input.is_visible(timeout=3000):
-                            resp_input.fill(transcribed_text)
-                            human_delay(1.5, 4.5)
-                            bframe.locator("#recaptcha-verify-button").first.click(force=True)
-                            human_delay(1.0, 5.0)
+                try:
+                    req = urllib.request.Request(
+                        audio_url,
+                        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+                    )
+                    with urllib.request.urlopen(req) as resp, open(mp3_file, "wb") as f_out:
+                        f_out.write(resp.read())
 
-                            token = get_recaptcha_token(page)
-                            if token:
-                                apply_recaptcha_token_to_page(page, token)
-                                return True
-                    finally:
-                        if os.path.exists(mp3_file):
-                            os.remove(mp3_file)
-                        if os.path.exists(wav_file):
-                            os.remove(wav_file)
+                    sound = pydub.AudioSegment.from_mp3(mp3_file)
+                    sound.export(wav_file, format="wav")
+
+                    recognizer = speech_recognition.Recognizer()
+                    with speech_recognition.AudioFile(wav_file) as src:
+                        audio_data = recognizer.record(src)
+                        transcribed_text = recognizer.recognize_google(audio_data)
+
+                    print(f"[✓] Teks audio berjaya dikesan: '{transcribed_text}'")
+
+                    # 6. Tunggu 1-3 saat lagi sebelum menaip & Verify
+                    print("[*] Menunggu 1-3 saat sebelum menaip jawapan audio...")
+                    human_delay(1.0, 3.0)
+
+                    resp_input = bframe.locator("#audio-response").first
+                    if resp_input.is_visible(timeout=3000):
+                        resp_input.fill(transcribed_text)
+                        human_delay(0.8, 1.8)
+                        bframe.locator("#recaptcha-verify-button").first.click(force=True)
+                        human_delay(1.5, 2.5)
+
+                        # 7. Terus snapshot & teliti guna VLM: jika sudah hilang, berhenti serta-merta
+                        if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
+                            return True
+                finally:
+                    if os.path.exists(mp3_file):
+                        os.remove(mp3_file)
+                    if os.path.exists(wav_file):
+                        os.remove(wav_file)
         except Exception as ae:
             print(f"[*] Info percubaan audio: {ae}")
 
-        token = get_recaptcha_token(page)
-        if token:
-            apply_recaptcha_token_to_page(page, token)
+        # Semakan VLM akhir pusingan sebelum memulakan percubaan seterusnya
+        if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
             return True
-
-        # Muat semula cabaran jika cubaan belum berjaya
-        try:
-            reload_btn = bframe.locator("#recaptcha-reload-button").first
-            if reload_btn.is_visible(timeout=3000):
-                reload_btn.click(force=True)
-                human_delay(1.5, 4.0)
-        except Exception:
-            pass
 
     return False
 
