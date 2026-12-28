@@ -14,7 +14,7 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR)]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-b2_advisor = importlib.import_module("b2_vlm_llm_advisor_v6")
+b2_advisor = importlib.import_module("X09_vlm_llm_advisor_v6")
 
 
 def _smart_pause(min_s: float = 0.7, max_s: float = 1.9) -> None:
@@ -151,4 +151,4 @@ if __name__ == "__main__":
     parser.add_argument("--dry-run", action="store_true", help="Semak keserasian modul tanpa buka pelayar.")
     args = parser.parse_args()
     if args.dry_run:
-        print(json.dumps({"ok": True, "module": "02_b2_step05_app_keys_v6", "mode": "DRY_RUN"}, indent=2))
+        print(json.dumps({"ok": True, "module": "X07_b2_step05_app_keys_v7", "mode": "DRY_RUN"}, indent=2))
