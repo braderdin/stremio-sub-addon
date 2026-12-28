@@ -13,8 +13,8 @@ from pathlib import Path
 import pydub
 import speech_recognition
 
-# Enjin Pelayar Stealth Camoufox
-from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
+# Enjin Pelayar Microsoft Edge Stealth (Playwright)
+from playwright.sync_api import sync_playwright
 
 # -------------------------------------------------------------
 # Penyelarasan Jalur Direktori (sys.path)
@@ -28,11 +28,27 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-# Pengurus Sesi Redis, VLM Advisor & Bahasa en-US (V6)
+# Pengurus Sesi Redis, VLM Advisor & Bahasa en-US (V8 Edge Only)
 b2_session = importlib.import_module("X08_redis_session_v8")
 b2_advisor = importlib.import_module("X09_vlm_llm_advisor_v8")
-camoufox_seed = importlib.import_module("X12_camoufox_cookie_seed_v8")
 FORCED_BROWSER_LOCALE = b2_session.FORCED_BROWSER_LOCALE
+EDGE_LINUX_BINARY = Path("/usr/bin/microsoft-edge")
+EDGE_STEALTH_INIT_JS = """
+(() => {
+  try {
+    Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+  } catch (_) {}
+  try {
+    Object.defineProperty(navigator, 'language', { get: () => 'en-US' });
+    Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+  } catch (_) {}
+  try {
+    if (!window.chrome) {
+      window.chrome = { runtime: {} };
+    }
+  } catch (_) {}
+})();
+"""
 
 
 # -------------------------------------------------------------
@@ -422,27 +438,48 @@ def run_step01_chromium(target_email: str) -> bool:
     - Jeda 10 saat sebelum menutup pelayar secara bersih.
     """
     print("\n" + "=" * 75)
-    print("🦊 [PELAYAR 1: CAMOUFOX STEALTH V6] Memulakan Pendaftaran Awal")
+    print("🌐 [PELAYAR 1: MICROSOFT EDGE STEALTH V8] Memulakan Pendaftaran Awal")
     print(f"👉 Sasaran Emel: {target_email} | Bahasa: {FORCED_BROWSER_LOCALE}")
     print("=" * 75)
 
-    saved_state = camoufox_seed.load_camoufox_state_from_redis()
-    if saved_state:
-        print(f"[✓] [REDIS CAMOUFOX] Memuatkan {len(saved_state.get('cookies') or [])} kuki dari {camoufox_seed.CAMOUFOX_REDIS_KEY}")
-    else:
-        print(f"[*] [REDIS CAMOUFOX] Tiada kuki tersimpan dalam {camoufox_seed.CAMOUFOX_REDIS_KEY} (mula bersih).")
+    if not EDGE_LINUX_BINARY.exists():
+        raise FileNotFoundError(f"Binari Microsoft Edge tidak ditemui: {EDGE_LINUX_BINARY}")
 
-    with Camoufox(headless=False, geoip=True, locale=FORCED_BROWSER_LOCALE, i_know_what_im_doing=True) as browser:
+    saved_state = b2_session.load_b2_session_from_redis()
+    if saved_state:
+        print(f"[✓] [REDIS EDGE] Memuatkan {len(saved_state.get('cookies') or [])} kuki dari {b2_session.REDIS_B2_SESSION_KEY}")
+    else:
+        print(f"[*] [REDIS EDGE] Tiada kuki tersimpan dalam {b2_session.REDIS_B2_SESSION_KEY} (mula bersih).")
+
+    pw = sync_playwright().start()
+    browser = pw.chromium.launch(
+        executable_path=str(EDGE_LINUX_BINARY),
+        headless=False,
+        ignore_default_args=["--enable-automation"],
+        args=[
+            "--no-sandbox",
+            "--disable-blink-features=AutomationControlled",
+            "--window-size=1280,720",
+            "--window-position=40,40",
+            "--lang=en-US",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-sync",
+            "--hide-crash-restore-bubble",
+            "--disable-save-password-bubble",
+        ],
+    )
+    try:
         context_kwargs = {
             "viewport": {"width": 1280, "height": 720},
             "locale": FORCED_BROWSER_LOCALE,
             "extra_http_headers": {"Accept-Language": "en-US,en;q=0.9"},
-            "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
         }
-        if saved_state:
+        if isinstance(saved_state, dict) and saved_state:
             context_kwargs["storage_state"] = saved_state
 
         context = browser.new_context(**context_kwargs)
+        context.add_init_script(EDGE_STEALTH_INIT_JS)
         b2_session.inject_b2_session_scripts(context, saved_state)
         page = context.new_page()
 
@@ -598,7 +635,7 @@ def run_step01_chromium(target_email: str) -> bool:
             except Exception as nav_exc:
                 print(f"[!] [NAVIGASI BERSIH] Info buka Google: {nav_exc}")
 
-            print("[*] [REDIS CAMOUFOX] Mengeksport, menyemak kesihatan & menggabungkan kuki ke Redis...")
+            print("[*] [REDIS EDGE] Mengeksport, menyemak kesihatan & menggabungkan kuki ke Redis...")
             try:
                 fresh_state = b2_session.export_b2_browser_state(context, page)
                 kept_cookies = [
@@ -635,31 +672,32 @@ def run_step01_chromium(target_email: str) -> bool:
                     merged_state["cookies"] = merged_cookies
                     merged_state["cookie_domains"] = sorted({str(c.get("domain") or "") for c in merged_cookies if c.get("domain")})
                     merged_state["cookie_names"] = sorted({str(c.get("name") or "") for c in merged_cookies if c.get("name")})
-                    save_res = camoufox_seed.save_camoufox_state_to_redis(
+                    save_res = b2_session.save_b2_session_to_redis(
                         merged_state,
-                        stage_label="CAMOUFOX_MERGED_CLEAN",
+                        account_email=target_email,
+                        stage_label="EDGE_STEP01_MERGED_CLEAN",
                     )
                     print(
-                        f"[✓] [REDIS CAMOUFOX] ok={save_res.get('ok')} | "
+                        f"[✓] [REDIS EDGE] ok={save_res.get('ok')} | "
                         f"{save_res.get('cookies_count')} kuki digabung (Google={len(new_google)}) "
                         f"-> {save_res.get('redis_key')}"
                     )
                 else:
                     print(
-                        f"[!] [REDIS CAMOUFOX] Kuki baharu tidak melepasi semakan kesihatan "
+                        f"[!] [REDIS EDGE] Kuki baharu tidak melepasi semakan kesihatan "
                         f"(Google={len(new_google)}/{len(orig_google)}, auth_intact={auth_intact}) — "
                         f"simpanan Redis sedia ada dikekalkan."
                     )
             except Exception as save_exc:
-                print(f"[!] [REDIS CAMOUFOX] Gagal kemas kini sesi: {save_exc}")
+                print(f"[!] [REDIS EDGE] Gagal kemas kini sesi: {save_exc}")
 
             print("\n" + "=" * 65)
             print("⏳ [SELESAI] Halaman thank-you dicapai! Menunggu 10 saat sebelum menutup pelayar...")
             print("=" * 65)
             for s in range(10, 0, -1):
-                print(f"   Pelayar Camoufox akan ditutup dalam masa {s} saat...", end="\r")
+                print(f"   Pelayar Edge Sesi 1 akan ditutup dalam masa {s} saat...", end="\r")
                 time.sleep(1)
-            print("\n[✓] Jeda 10 saat selesai. Menutup Pelayar 1 secara bersih.\n")
+            print("\n[✓] Jeda 10 saat selesai. Menutup Pelayar Edge Sesi 1 secara bersih.\n")
             return True
 
         finally:
@@ -668,23 +706,34 @@ def run_step01_chromium(target_email: str) -> bool:
                 context.close()
             except Exception:
                 pass
+    finally:
+        try:
+            browser.close()
+        except Exception:
+            pass
+        try:
+            pw.stop()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="B2 V6 Step 01: Camoufox Signup + Redis Session")
+    parser = argparse.ArgumentParser(description="B2 V8 Step 01: Edge Stealth Signup + Redis Session")
     parser.add_argument("--dry-run", action="store_true", help="Semak keserasian modul & sesi Redis tanpa buka pelayar.")
     parser.add_argument("--email", type=str, default="test@example.com", help="Emel ujian jika dijalankan terus.")
     args = parser.parse_args()
 
     if args.dry_run:
-        st = camoufox_seed.load_camoufox_state_from_redis()
+        st = b2_session.load_b2_session_from_redis()
         print(json.dumps({
             "ok": True,
             "module": "X02_b2_step01_chromium_v8",
             "mode": "DRY_RUN",
             "storage_mode": "REDIS_ONLY",
+            "browser_engine": "microsoft-edge",
+            "edge_binary_exists": EDGE_LINUX_BINARY.exists(),
             "forced_locale": FORCED_BROWSER_LOCALE,
-            "redis_key": camoufox_seed.CAMOUFOX_REDIS_KEY,
+            "redis_key": b2_session.REDIS_B2_SESSION_KEY,
             "saved_session_exists": bool(st),
             "saved_cookies_count": len(st.get("cookies") or []) if isinstance(st, dict) else 0,
         }, indent=2, ensure_ascii=False))
