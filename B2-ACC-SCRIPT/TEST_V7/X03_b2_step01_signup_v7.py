@@ -22,7 +22,7 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
 def run_step01(page, target_email: str, email_handler, human_delay=None, human_type=None, resolve_turnstile=None) -> str:
     """
     Langkah 1 Versi V6 (Mengekalkan 100% aliran V3):
-    - Buka salah satu laman web tunggu (Github / Neocities).
+    - Buka salah satu laman web tunggu (Google / Wikipedia).
     - Paparkan emel di terminal dengan format yang jelas untuk salin & tampal.
     - Anda selesaikan pendaftaran & captcha secara manual pada peranti / pelayar sendiri.
     - Skrip memantau peti masuk Gmail sehingga pautan pengesahan Backblaze tiba.
@@ -53,8 +53,8 @@ def run_step01(page, target_email: str, email_handler, human_delay=None, human_t
 
     # 1. Pilih dan buka salah satu laman web tunggu
     standby_urls = [
-        "https://braderdin.github.io/",
-        "https://braderdin.neocities.org/"
+        "https://www.wikipedia.org/",
+        "https://www.google.com/"
     ]
     chosen_url = random.choice(standby_urls)
 
@@ -106,7 +106,7 @@ if __name__ == "__main__":
             "module": "X03_b2_step01_signup_v7",
             "mode": "DRY_RUN",
             "standby_urls": [
-                "https://braderdin.github.io/",
-                "https://braderdin.neocities.org/"
+                "https://www.wikipedia.org/",
+                "https://www.google.com/"
             ],
         }, indent=2, ensure_ascii=False))
