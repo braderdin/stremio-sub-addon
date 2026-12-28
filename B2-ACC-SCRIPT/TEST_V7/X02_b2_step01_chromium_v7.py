@@ -432,7 +432,7 @@ def run_step01_chromium(target_email: str) -> bool:
     else:
         print(f"[*] [REDIS CAMOUFOX] Tiada kuki tersimpan dalam {camoufox_seed.CAMOUFOX_REDIS_KEY} (mula bersih).")
 
-    with Camoufox(headless=False, geoip=True, locale=FORCED_BROWSER_LOCALE) as browser:
+    with Camoufox(headless=False, geoip=True, locale=FORCED_BROWSER_LOCALE, i_know_what_im_doing=True) as browser:
         context_kwargs = {
             "viewport": {"width": 1280, "height": 720},
             "locale": FORCED_BROWSER_LOCALE,
@@ -598,32 +598,58 @@ def run_step01_chromium(target_email: str) -> bool:
             except Exception as nav_exc:
                 print(f"[!] [NAVIGASI BERSIH] Info buka Google: {nav_exc}")
 
-            print("[*] [REDIS CAMOUFOX] Mengeksport & mengemas kini kuki Google sahaja ke Redis...")
+            print("[*] [REDIS CAMOUFOX] Mengeksport, menyemak kesihatan & menggabungkan kuki ke Redis...")
             try:
                 fresh_state = b2_session.export_b2_browser_state(context, page)
-                google_cookies = [
+                kept_cookies = [
                     c for c in (fresh_state.get("cookies") or [])
+                    if isinstance(c, dict) and "backblaze.com" not in str(c.get("domain") or "").lower()
+                ]
+                new_google = [
+                    c for c in kept_cookies
+                    if "google." in str(c.get("domain") or "").lower()
+                ]
+                orig_cookies = (saved_state.get("cookies") or []) if isinstance(saved_state, dict) else []
+                orig_google = [
+                    c for c in orig_cookies
                     if isinstance(c, dict) and "google." in str(c.get("domain") or "").lower()
                 ]
-                if google_cookies:
-                    fresh_state["cookies"] = google_cookies
+                auth_keys = {"SID", "HSID", "SSID", "APISID", "SAPISID", "__Secure-1PSID", "__Secure-3PSID"}
+                orig_auth = {str(c.get("name") or "") for c in orig_google} & auth_keys
+                new_auth = {str(c.get("name") or "") for c in new_google} & auth_keys
+
+                min_google_ok = max(2, len(orig_google) // 2) if orig_google else 2
+                auth_intact = (not orig_auth) or bool(new_auth)
+
+                if len(new_google) >= min_google_ok and auth_intact:
+                    fresh_state["cookies"] = kept_cookies
                     fresh_state["origins"] = [
                         o for o in (fresh_state.get("origins") or [])
-                        if isinstance(o, dict) and "google." in str(o.get("origin") or "").lower()
+                        if isinstance(o, dict) and "backblaze.com" not in str(o.get("origin") or "").lower()
                     ]
-                    fresh_state["cookie_domains"] = sorted({str(c.get("domain") or "") for c in google_cookies})
-                    fresh_state["cookie_names"] = sorted({str(c.get("name") or "") for c in google_cookies})
+                    merged_state = b2_session.merge_storage_states(saved_state, fresh_state) or fresh_state
+                    merged_cookies = [
+                        c for c in (merged_state.get("cookies") or [])
+                        if isinstance(c, dict) and "backblaze.com" not in str(c.get("domain") or "").lower()
+                    ]
+                    merged_state["cookies"] = merged_cookies
+                    merged_state["cookie_domains"] = sorted({str(c.get("domain") or "") for c in merged_cookies if c.get("domain")})
+                    merged_state["cookie_names"] = sorted({str(c.get("name") or "") for c in merged_cookies if c.get("name")})
                     save_res = camoufox_seed.save_camoufox_state_to_redis(
-                        fresh_state,
-                        stage_label="CAMOUFOX_GOOGLE_ONLY",
+                        merged_state,
+                        stage_label="CAMOUFOX_MERGED_CLEAN",
                     )
                     print(
                         f"[✓] [REDIS CAMOUFOX] ok={save_res.get('ok')} | "
-                        f"{save_res.get('cookies_count')} kuki Google sahaja "
+                        f"{save_res.get('cookies_count')} kuki digabung (Google={len(new_google)}) "
                         f"-> {save_res.get('redis_key')}"
                     )
                 else:
-                    print("[!] [REDIS CAMOUFOX] Tiada kuki Google ditemui — simpanan Redis sedia ada dikekalkan.")
+                    print(
+                        f"[!] [REDIS CAMOUFOX] Kuki baharu tidak melepasi semakan kesihatan "
+                        f"(Google={len(new_google)}/{len(orig_google)}, auth_intact={auth_intact}) — "
+                        f"simpanan Redis sedia ada dikekalkan."
+                    )
             except Exception as save_exc:
                 print(f"[!] [REDIS CAMOUFOX] Gagal kemas kini sesi: {save_exc}")
 

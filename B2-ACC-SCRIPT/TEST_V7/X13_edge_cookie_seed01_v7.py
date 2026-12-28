@@ -285,8 +285,24 @@ def run_edge_cookie_seed(start_url: str = "") -> None:
 
     EDGE_LINUX_PROFILE.mkdir(parents=True, exist_ok=True)
     ext_dir = _ensure_cookie_editor_extension()
-    target_url = start_url.strip() or DEFAULT_TARGET_URL
+    saved_state = load_edge_state_from_redis()
+    saved_cookies: List[Dict[str, Any]] = []
+    if isinstance(saved_state, dict) and isinstance(saved_state.get("cookies"), list):
+        for item in saved_state["cookies"]:
+            if isinstance(item, dict):
+                nc = b2_session._normalize_playwright_cookie(item)
+                if nc is not None and "backblaze.com" not in str(nc.get("domain") or "").lower():
+                    saved_cookies.append(nc)
+
+    target_url = start_url.strip() or (
+        str(saved_state.get("site") or "").strip() if isinstance(saved_state, dict) else ""
+    ) or DEFAULT_TARGET_URL
     print(f"[X13] Kunci Redis Edge: {EDGE_REDIS_KEY} | locale={FORCED_BROWSER_LOCALE} | profil={EDGE_LINUX_PROFILE.name}")
+    if saved_cookies:
+        print(
+            f"[X13] Sesi Redis Edge dimuatkan: {len(saved_cookies)} kuki | "
+            f"domain={saved_state.get('cookie_domains', []) if isinstance(saved_state, dict) else []}"
+        )
 
     launch_args = [
         "--disable-blink-features=AutomationControlled",
@@ -317,6 +333,13 @@ def run_edge_cookie_seed(start_url: str = "") -> None:
             args=launch_args,
         )
         context.add_init_script(EDGE_STEALTH_INIT_JS)
+        if saved_cookies:
+            context.add_cookies(saved_cookies)
+            if isinstance(saved_state, dict) and hasattr(b2_session, "inject_b2_session_scripts"):
+                try:
+                    b2_session.inject_b2_session_scripts(context, saved_state)
+                except Exception as inj_exc:
+                    print(f"[!] [X13] Info suntikan skrip sesi Edge: {inj_exc}")
 
         page = context.pages[0] if context.pages else context.new_page()
         page.goto(target_url, wait_until="domcontentloaded", timeout=45000)
@@ -351,7 +374,29 @@ def run_edge_cookie_seed(start_url: str = "") -> None:
                 print("[!] Data JSON kuki tidak sah atau kosong.")
                 continue
 
-            print(json.dumps(save_edge_state_to_redis(state_dict, stage_label=stage_label), indent=2, ensure_ascii=False))
+            cleaned_new_cookies = [
+                c for c in (state_dict.get("cookies") or [])
+                if isinstance(c, dict) and "backblaze.com" not in str(c.get("domain") or "").lower()
+            ]
+            if not cleaned_new_cookies:
+                print("[!] Tiada kuki sah bukan Backblaze ditemui — simpanan Redis sedia ada dikekalkan.")
+                continue
+
+            state_dict["cookies"] = cleaned_new_cookies
+            state_dict["origins"] = [
+                o for o in (state_dict.get("origins") or [])
+                if isinstance(o, dict) and "backblaze.com" not in str(o.get("origin") or "").lower()
+            ]
+            merged_state = b2_session.merge_storage_states(saved_state, state_dict) or state_dict
+            merged_cookies = [
+                c for c in (merged_state.get("cookies") or [])
+                if isinstance(c, dict) and "backblaze.com" not in str(c.get("domain") or "").lower()
+            ]
+            merged_state["cookies"] = merged_cookies
+            save_res = save_edge_state_to_redis(merged_state, stage_label=stage_label)
+            if save_res.get("ok"):
+                saved_state = merged_state
+            print(json.dumps(save_res, indent=2, ensure_ascii=False))
     finally:
         try:
             if context is not None:

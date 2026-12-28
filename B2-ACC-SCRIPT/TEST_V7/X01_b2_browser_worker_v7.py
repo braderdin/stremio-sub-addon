@@ -435,25 +435,51 @@ def process_b2_account(acc_data: dict, active_page=None, active_context=None) ->
 
             try:
                 clean_state = b2_session.export_b2_browser_state(context, page)
-                google_cookies = [
+                kept_cookies = [
                     c for c in (clean_state.get("cookies") or [])
+                    if isinstance(c, dict) and "backblaze.com" not in str(c.get("domain") or "").lower()
+                ]
+                new_google = [
+                    c for c in kept_cookies
+                    if "google." in str(c.get("domain") or "").lower()
+                ]
+                orig_cookies = (saved_edge_state.get("cookies") or []) if isinstance(saved_edge_state, dict) else []
+                orig_google = [
+                    c for c in orig_cookies
                     if isinstance(c, dict) and "google." in str(c.get("domain") or "").lower()
                 ]
-                if google_cookies:
-                    clean_state["cookies"] = google_cookies
+                auth_keys = {"SID", "HSID", "SSID", "APISID", "SAPISID", "__Secure-1PSID", "__Secure-3PSID"}
+                orig_auth = {str(c.get("name") or "") for c in orig_google} & auth_keys
+                new_auth = {str(c.get("name") or "") for c in new_google} & auth_keys
+
+                min_google_ok = max(2, len(orig_google) // 2) if orig_google else 2
+                auth_intact = (not orig_auth) or bool(new_auth)
+
+                if len(new_google) >= min_google_ok and auth_intact:
+                    clean_state["cookies"] = kept_cookies
                     clean_state["origins"] = [
                         o for o in (clean_state.get("origins") or [])
-                        if isinstance(o, dict) and "google." in str(o.get("origin") or "").lower()
+                        if isinstance(o, dict) and "backblaze.com" not in str(o.get("origin") or "").lower()
                     ]
-                    clean_state["cookie_domains"] = sorted({str(c.get("domain") or "") for c in google_cookies})
-                    clean_state["cookie_names"] = sorted({str(c.get("name") or "") for c in google_cookies})
+                    merged_edge_state = b2_session.merge_storage_states(saved_edge_state, clean_state) or clean_state
+                    merged_edge_cookies = [
+                        c for c in (merged_edge_state.get("cookies") or [])
+                        if isinstance(c, dict) and "backblaze.com" not in str(c.get("domain") or "").lower()
+                    ]
+                    merged_edge_state["cookies"] = merged_edge_cookies
+                    merged_edge_state["cookie_domains"] = sorted({str(c.get("domain") or "") for c in merged_edge_cookies if c.get("domain")})
+                    merged_edge_state["cookie_names"] = sorted({str(c.get("name") or "") for c in merged_edge_cookies if c.get("name")})
                     b2_session.save_b2_session_to_redis(
-                        clean_state,
+                        merged_edge_state,
                         account_email=target_email,
-                        stage_label="EDGE_GOOGLE_ONLY",
+                        stage_label="EDGE_MERGED_CLEAN",
                     )
                 else:
-                    print("[!] [REDIS EDGE] Tiada kuki Google ditemui — simpanan Redis sedia ada dikekalkan.")
+                    print(
+                        f"[!] [REDIS EDGE] Kuki baharu tidak melepasi semakan kesihatan "
+                        f"(Google={len(new_google)}/{len(orig_google)}, auth_intact={auth_intact}) — "
+                        f"simpanan Redis sedia ada dikekalkan."
+                    )
             except Exception as save_exc:
                 print(f"[!] [REDIS EDGE] Gagal kemas kini kuki bersih: {save_exc}")
 

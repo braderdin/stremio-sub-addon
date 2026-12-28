@@ -230,7 +230,7 @@ def run_camoufox_cookie_seed(start_url: str = "") -> None:
             f"domain={saved_state.get('cookie_domains', [])}"
         )
 
-    with Camoufox(headless=False, geoip=True, locale=FORCED_BROWSER_LOCALE) as browser:
+    with Camoufox(headless=False, geoip=True, locale=FORCED_BROWSER_LOCALE, i_know_what_im_doing=True) as browser:
         context_kwargs: Dict[str, Any] = {
             "viewport": {"width": 1280, "height": 720},
             "locale": FORCED_BROWSER_LOCALE,
