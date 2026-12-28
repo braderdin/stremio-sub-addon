@@ -353,8 +353,16 @@ def process_b2_account(acc_data: dict, active_page=None, active_context=None) ->
     with nullcontext(browser):
         try:
             # -------------------------------------------------------------
-            # [REAL EDGE V6: PROFIL EDGE TULEN TANPA SUNTIKAN KUKI SILANG-ENJIN]
+            # [REAL EDGE V7: SUNTIK KUKI & SESI DARI KUNCI REDIS EDGE SAHAJA]
             # -------------------------------------------------------------
+            saved_edge_state = b2_session.load_b2_session_from_redis()
+            if isinstance(saved_edge_state, dict) and saved_edge_state.get("cookies"):
+                try:
+                    context.add_cookies(saved_edge_state["cookies"])
+                    b2_session.inject_b2_session_scripts(context, saved_edge_state)
+                    print(f"[✓] [REDIS EDGE] Menyuntik {len(saved_edge_state['cookies'])} kuki dari {b2_session.REDIS_B2_SESSION_KEY} ke Edge.")
+                except Exception as inj_exc:
+                    print(f"[!] [REDIS EDGE] Info suntikan kuki Edge: {inj_exc}")
             print("[✓] [REAL EDGE V6] Menggunakan cap jari TLS/HTTP2 Microsoft Edge tulen (960x600).")
 
             # -------------------------------------------------------------
@@ -394,17 +402,6 @@ def process_b2_account(acc_data: dict, active_page=None, active_context=None) ->
                     page, target_email, B2_PASSWORD, email_handler, human_delay, human_type, resolve_cloudflare_turnstile
                 )
 
-            # -------------------------------------------------------------
-            # [V6: SIMPAN KUKI & DATA PELAYAR KEKAL SELEPAS LOGIN & 2FA]
-            # -------------------------------------------------------------
-            print("\n---> [V6 REDIS] Mengeksport & menyimpan kuki + data pelayar selepas pengesahan 2FA...")
-            fresh_state = b2_session.export_b2_browser_state(context, page)
-            b2_session.save_b2_session_to_redis(
-                fresh_state,
-                account_email=target_email,
-                stage_label="POST_2FA_VERIFIED",
-            )
-
             # LANGKAH 4: Cipta Private Bucket & Tetapkan CORS
             print("\n---> [LANGKAH 4] Cipta Bucket & Aturan CORS...")
             bucket_id, endpoint = step04.run_step04(
@@ -436,14 +433,25 @@ def process_b2_account(acc_data: dict, active_page=None, active_context=None) ->
 
             try:
                 clean_state = b2_session.export_b2_browser_state(context, page)
-                if clean_state.get("cookies"):
+                google_cookies = [
+                    c for c in (clean_state.get("cookies") or [])
+                    if isinstance(c, dict) and "google." in str(c.get("domain") or "").lower()
+                ]
+                if google_cookies:
+                    clean_state["cookies"] = google_cookies
+                    clean_state["origins"] = [
+                        o for o in (clean_state.get("origins") or [])
+                        if isinstance(o, dict) and "google." in str(o.get("origin") or "").lower()
+                    ]
+                    clean_state["cookie_domains"] = sorted({str(c.get("domain") or "") for c in google_cookies})
+                    clean_state["cookie_names"] = sorted({str(c.get("name") or "") for c in google_cookies})
                     b2_session.save_b2_session_to_redis(
                         clean_state,
                         account_email=target_email,
-                        stage_label="EDGE_POST_LOGOUT_GOOGLE",
+                        stage_label="EDGE_GOOGLE_ONLY",
                     )
                 else:
-                    print("[!] [REDIS EDGE] Senarai kuki kosong selepas navigasi — simpanan Redis sedia ada dikekalkan.")
+                    print("[!] [REDIS EDGE] Tiada kuki Google ditemui — simpanan Redis sedia ada dikekalkan.")
             except Exception as save_exc:
                 print(f"[!] [REDIS EDGE] Gagal kemas kini kuki bersih: {save_exc}")
 

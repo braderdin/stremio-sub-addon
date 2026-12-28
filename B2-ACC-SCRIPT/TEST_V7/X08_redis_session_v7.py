@@ -401,7 +401,9 @@ def _normalize_playwright_cookie(raw_c: Dict[str, Any]) -> Optional[Dict[str, An
 
 def import_manual_cookies_to_redis(cookies_file: Optional[Path] = None) -> Dict[str, Any]:
     """Mengimport kuki manual (Cookie-Editor JSON / storage_state) dan simpan kekal ke Redis."""
-    target_file = Path(cookies_file) if cookies_file else MANUAL_COOKIES_PATH
+    if not cookies_file:
+        return {"ok": False, "error": "Laluan fail kuki tidak dibekalkan (mod Redis sahaja)."}
+    target_file = Path(cookies_file)
     if not target_file.exists():
         return {"ok": False, "error": f"Fail kuki tidak ditemui: {target_file}"}
 
@@ -613,7 +615,7 @@ def _open_top_right_profile_menu(page: Any, pause_fn: Callable[[float, float], N
 
 
 def sanitize_waf_only_cookies(state_dict: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Mengekalkan kuki WAF/Cloudflare tanpa membawa kuki log masuk lama (elak klik Log Out)."""
+    """Mengekalkan kuki Google/luar & WAF Cloudflare sambil menapis kuki log masuk lama Backblaze sahaja."""
     if not isinstance(state_dict, dict):
         return state_dict
     auth_keywords = ("session", "auth", "token", "login", "user", "sso", "jwt", "sid")
@@ -622,8 +624,10 @@ def sanitize_waf_only_cookies(state_dict: Optional[Dict[str, Any]]) -> Optional[
         if not isinstance(c, dict):
             continue
         cname = str(c.get("name") or "").lower()
-        if any(k in cname for k in auth_keywords) and not cname.startswith("__cf") and "cf_" not in cname:
-            continue
+        cdomain = str(c.get("domain") or "").lower()
+        if "backblaze.com" in cdomain:
+            if any(k in cname for k in auth_keywords) and not cname.startswith("__cf") and "cf_" not in cname:
+                continue
         kept.append(c)
     cleaned = dict(state_dict)
     cleaned["cookies"] = kept

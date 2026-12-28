@@ -598,24 +598,32 @@ def run_step01_chromium(target_email: str) -> bool:
             except Exception as nav_exc:
                 print(f"[!] [NAVIGASI BERSIH] Info buka Google: {nav_exc}")
 
-            print("[*] [REDIS CAMOUFOX] Mengeksport & mengemas kini kuki bersih + data pelayar ke Redis...")
+            print("[*] [REDIS CAMOUFOX] Mengeksport & mengemas kini kuki Google sahaja ke Redis...")
             try:
                 fresh_state = b2_session.export_b2_browser_state(context, page)
-                if fresh_state.get("cookies"):
+                google_cookies = [
+                    c for c in (fresh_state.get("cookies") or [])
+                    if isinstance(c, dict) and "google." in str(c.get("domain") or "").lower()
+                ]
+                if google_cookies:
+                    fresh_state["cookies"] = google_cookies
+                    fresh_state["origins"] = [
+                        o for o in (fresh_state.get("origins") or [])
+                        if isinstance(o, dict) and "google." in str(o.get("origin") or "").lower()
+                    ]
+                    fresh_state["cookie_domains"] = sorted({str(c.get("domain") or "") for c in google_cookies})
+                    fresh_state["cookie_names"] = sorted({str(c.get("name") or "") for c in google_cookies})
                     save_res = camoufox_seed.save_camoufox_state_to_redis(
                         fresh_state,
-                        stage_label="CAMOUFOX_POST_THANK_YOU_GOOGLE",
+                        stage_label="CAMOUFOX_GOOGLE_ONLY",
                     )
                     print(
                         f"[✓] [REDIS CAMOUFOX] ok={save_res.get('ok')} | "
-                        f"{save_res.get('cookies_count')} kuki, "
-                        f"{save_res.get('origins_count')} origin, "
-                        f"{save_res.get('indexed_db_count')} IndexedDB, "
-                        f"{save_res.get('session_storage_origins')} sessionStorage "
+                        f"{save_res.get('cookies_count')} kuki Google sahaja "
                         f"-> {save_res.get('redis_key')}"
                     )
                 else:
-                    print("[!] [REDIS CAMOUFOX] Senarai kuki kosong selepas navigasi — simpanan Redis sedia ada dikekalkan.")
+                    print("[!] [REDIS CAMOUFOX] Tiada kuki Google ditemui — simpanan Redis sedia ada dikekalkan.")
             except Exception as save_exc:
                 print(f"[!] [REDIS CAMOUFOX] Gagal kemas kini sesi: {save_exc}")
 
