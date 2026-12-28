@@ -420,6 +420,33 @@ def process_b2_account(acc_data: dict, active_page=None, active_context=None) ->
             # Log keluar secara bersih selepas kunci aplikasi disimpan supaya sesi berikutnya bermula segar
             _smart_logout_previous_account(context, page, target_email)
 
+            # Navigasi ke Google.com selepas log keluar, tunggu siap muat + jeda 2-5s dinamik, dan kemas kini kuki Redis
+            print("[*] [NAVIGASI BERSIH EDGE] Membuka https://www.google.com/ selepas log keluar Backblaze...")
+            try:
+                page.goto("https://www.google.com/", wait_until="load", timeout=30000)
+            except Exception:
+                try:
+                    page.goto("https://www.google.com/", wait_until="domcontentloaded", timeout=20000)
+                except Exception as nav_exc:
+                    print(f"[!] [NAVIGASI BERSIH EDGE] Info buka Google: {nav_exc}")
+
+            dyn_wait = random.uniform(2.0, 5.0)
+            print(f"[*] [NAVIGASI BERSIH EDGE] Paparan selesai dimuatkan. Menunggu {dyn_wait:.2f}s sebelum kemas kini Redis...")
+            time.sleep(dyn_wait)
+
+            try:
+                clean_state = b2_session.export_b2_browser_state(context, page)
+                if clean_state.get("cookies"):
+                    b2_session.save_b2_session_to_redis(
+                        clean_state,
+                        account_email=target_email,
+                        stage_label="EDGE_POST_LOGOUT_GOOGLE",
+                    )
+                else:
+                    print("[!] [REDIS EDGE] Senarai kuki kosong selepas navigasi — simpanan Redis sedia ada dikekalkan.")
+            except Exception as save_exc:
+                print(f"[!] [REDIS EDGE] Gagal kemas kini kuki bersih: {save_exc}")
+
             print(f"\n[🎉] TAHNIAH! Akaun [{acc_idx}] {target_email} selesai 100%!")
 
             return {

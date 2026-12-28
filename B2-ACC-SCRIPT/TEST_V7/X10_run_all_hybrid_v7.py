@@ -116,13 +116,12 @@ def main():
             #    Daftar Emel & Captcha -> Tunggu Emel Gmail -> Step 2 Setup ->
             #    Step 3 2FA -> Simpan Kuki Redis -> Step 4 Bucket -> Step 5 Keys
             # -------------------------------------------------------------
-            saved_redis = camoufox_seed.load_camoufox_state_from_redis() or {}
-            has_edge_profile = (b2_config.TEMP_DIR / "linux_edge_profile_v6").exists()
+            saved_edge_redis = b2_session.load_b2_session_from_redis() or {}
             if (
-                str(saved_redis.get("last_account_email") or "").lower() == email.lower()
-                and str(saved_redis.get("stage_label") or "") == "POST_2FA_VERIFIED"
-            ) or (idx == 1 and has_edge_profile):
-                print(f"[✓] [RESUME PINTAR V6] Sesi/kuki '{email}' sudah tersedia. Terus ke Pelayar 2 (Bucket & Keys)!")
+                str(saved_edge_redis.get("last_account_email") or "").lower() == email.lower()
+                and str(saved_edge_redis.get("stage_label") or "") == "POST_2FA_VERIFIED"
+            ):
+                print(f"[✓] [RESUME PINTAR V7] Sesi Edge '{email}' (POST_2FA_VERIFIED) sudah tersedia di Redis. Terus ke Pelayar 2 (Bucket & Keys)!")
             else:
                 step01_chromium.run_step01_chromium(email)
             print("\n🌐 [PELAYAR 2: MICROSOFT EDGE SEBENAR V6] Memulakan Pekerja V6 (960x600)...")
@@ -168,15 +167,20 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if args.dry_run:
-        st = camoufox_seed.load_camoufox_state_from_redis()
+        camoufox_st = camoufox_seed.load_camoufox_state_from_redis()
+        edge_st = b2_session.load_b2_session_from_redis()
         print(json.dumps({
             "ok": True,
             "module": "X10_run_all_hybrid_v7",
             "mode": "DRY_RUN",
             "total_accounts_in_queue": len(b2_config.ACCOUNTS_QUEUE),
             "forced_locale": b2_session.FORCED_BROWSER_LOCALE,
-            "redis_key": camoufox_seed.CAMOUFOX_REDIS_KEY,
-            "saved_session_exists": bool(st),
+            "camoufox_redis_key": camoufox_seed.CAMOUFOX_REDIS_KEY,
+            "camoufox_session_exists": bool(camoufox_st),
+            "camoufox_cookies_count": len(camoufox_st.get("cookies") or []) if isinstance(camoufox_st, dict) else 0,
+            "edge_redis_key": b2_session.REDIS_B2_SESSION_KEY,
+            "edge_session_exists": bool(edge_st),
+            "edge_cookies_count": len(edge_st.get("cookies") or []) if isinstance(edge_st, dict) else 0,
             "step01_module": step01_chromium.__name__,
             "worker_module": browser_worker_v6.__name__,
         }, indent=2, ensure_ascii=False))

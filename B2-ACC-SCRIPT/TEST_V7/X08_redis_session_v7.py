@@ -72,8 +72,6 @@ _load_root_env_local()
 b2_config = importlib.import_module("00_b2_config")
 TEMP_DIR: Path = b2_config.TEMP_DIR
 TEMP_DIR.mkdir(parents=True, exist_ok=True)
-LOCAL_B2_STATE_PATH: Path = TEMP_DIR / "b2_v6_browser_state.json"
-MANUAL_COOKIES_PATH: Path = ROOT_DIR / "temp" / "manual_cookies.json"
 
 
 # -------------------------------------------------------------
@@ -277,11 +275,9 @@ def save_b2_session_to_redis(
     account_email: str = "",
     stage_label: str = "POST_2FA_VERIFIED",
 ) -> Dict[str, Any]:
-    """Memampatkan & menyimpan keseluruhan data pelayar Backblaze secara KEKAL ke Redis."""
-    TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    """Memampatkan & menyimpan keseluruhan data pelayar secara KEKAL ke Redis sahaja."""
     state_dict["last_account_email"] = account_email
     state_dict["stage_label"] = stage_label
-    LOCAL_B2_STATE_PATH.write_text(json.dumps(state_dict, indent=2, ensure_ascii=False), encoding="utf-8")
 
     store = UpstashPermanentStore()
     if not store.is_configured():
@@ -333,65 +329,27 @@ def save_b2_session_to_redis(
 
 
 def load_b2_session_from_redis() -> Optional[Dict[str, Any]]:
-    """
-    Memuat turun storage_state lengkap daripada Upstash Redis.
-    Pintar: Jika temp/manual_cookies.json baru dikemas kini oleh pengguna (mtime lebih baharu),
-    ia akan terus diimport & disegerakkan ke Redis secara automatik.
-    """
-    manual_mtime = 0.0
-    if MANUAL_COOKIES_PATH.exists():
-        try:
-            manual_mtime = float(MANUAL_COOKIES_PATH.stat().st_mtime)
-        except Exception:
-            manual_mtime = 0.0
-
+    """Memuat turun storage_state lengkap terus daripada Upstash Redis sahaja."""
     store = UpstashPermanentStore()
-    if store.is_configured():
-        try:
-            res = store.get_value(REDIS_B2_SESSION_KEY)
-            raw_val = res.get("result")
-            if raw_val:
-                envelope = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
-                if isinstance(envelope, dict) and envelope.get("compressed_b64"):
-                    raw_json = zlib.decompress(base64.b64decode(str(envelope["compressed_b64"]))).decode("utf-8")
-                    parsed = json.loads(raw_json)
-                    if isinstance(parsed, dict) and parsed.get("cookies"):
-                        saved_manual_mtime = float(parsed.get("manual_cookies_mtime") or 0.0)
-                        if manual_mtime > saved_manual_mtime + 1.0:
-                            print("[*] [SESI PINTAR] Mengesan temp/manual_cookies.json baru dikemas kini! Menyegerakkan ke Redis...")
-                            imp_new = import_manual_cookies_to_redis(MANUAL_COOKIES_PATH)
-                            if imp_new.get("ok") and isinstance(imp_new.get("state_dict"), dict):
-                                return imp_new["state_dict"]
-
-                        TEMP_DIR.mkdir(parents=True, exist_ok=True)
-                        LOCAL_B2_STATE_PATH.write_text(
-                            json.dumps(parsed, indent=2, ensure_ascii=False), encoding="utf-8"
-                        )
-                        domains_cnt = len(parsed.get("cookie_domains") or [])
-                        print(
-                            f"[✓] [REDIS] Memuatkan {len(parsed.get('cookies') or [])} kuki ({domains_cnt} domain) & data pelayar "
-                            f"(sumber: {parsed.get('last_account_email') or '-'})"
-                        )
-                        return parsed
-        except Exception as exc:
-            print(f"[!] [REDIS] Info bacaan sesi tersimpan: {exc}")
-
-    if MANUAL_COOKIES_PATH.exists():
-        imp_res = import_manual_cookies_to_redis(MANUAL_COOKIES_PATH)
-        if imp_res.get("ok") and isinstance(imp_res.get("state_dict"), dict):
-            return imp_res["state_dict"]
-
-    if LOCAL_B2_STATE_PATH.exists():
-        try:
-            parsed_local = json.loads(LOCAL_B2_STATE_PATH.read_text(encoding="utf-8"))
-            if isinstance(parsed_local, dict) and parsed_local.get("cookies"):
-                print(
-                    f"[✓] [LOKAL] Memuatkan {len(parsed_local.get('cookies') or [])} kuki sandaran dari {LOCAL_B2_STATE_PATH.name}"
-                )
-                return parsed_local
-        except Exception:
-            pass
-
+    if not store.is_configured():
+        return None
+    try:
+        res = store.get_value(REDIS_B2_SESSION_KEY)
+        raw_val = res.get("result")
+        if raw_val:
+            envelope = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
+            if isinstance(envelope, dict) and envelope.get("compressed_b64"):
+                raw_json = zlib.decompress(base64.b64decode(str(envelope["compressed_b64"]))).decode("utf-8")
+                parsed = json.loads(raw_json)
+                if isinstance(parsed, dict) and parsed.get("cookies"):
+                    domains_cnt = len(parsed.get("cookie_domains") or [])
+                    print(
+                        f"[✓] [REDIS] Memuatkan {len(parsed.get('cookies') or [])} kuki ({domains_cnt} domain) & data pelayar "
+                        f"(sumber: {parsed.get('last_account_email') or '-'})"
+                    )
+                    return parsed
+    except Exception as exc:
+        print(f"[!] [REDIS] Info bacaan sesi tersimpan: {exc}")
     return None
 
 
@@ -828,19 +786,9 @@ def merge_storage_states(base_state: Optional[Dict[str, Any]], handoff_state: Op
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="B2 V6: Pengurus Sesi Redis Kekal & Auto Log Out")
+    parser = argparse.ArgumentParser(description="B2 V7: Pengurus Sesi Redis Kekal & Auto Log Out (Redis Only)")
     parser.add_argument("--dry-run", action="store_true", help="Semak .env.local, sambungan Redis & status kuki tersimpan.")
-    parser.add_argument("--import-cookies", action="store_true", help="Import temp/manual_cookies.json terus ke Upstash Redis kekal.")
-    parser.add_argument("--cookies-file", type=str, default=str(MANUAL_COOKIES_PATH), help="Laluan fail kuki manual JSON.")
     args = parser.parse_args()
-
-    if args.import_cookies:
-        imp = import_manual_cookies_to_redis(Path(args.cookies_file))
-        imp.pop("state_dict", None)
-        print(json.dumps(imp, indent=2, ensure_ascii=False))
-        if not imp.get("ok"):
-            sys.exit(1)
-        sys.exit(0)
 
     store = UpstashPermanentStore()
     ping_res = store.ping() if store.is_configured() else {"ok": False, "error": "Tidak dikonfigurasi"}
@@ -850,6 +798,7 @@ if __name__ == "__main__":
         "ok": bool(ping_res.get("ok")),
         "module": "X08_redis_session_v7",
         "mode": "DRY_RUN" if args.dry_run else "CHECK",
+        "storage_mode": "REDIS_ONLY",
         "env_local_path": str(ENV_LOCAL_PATH),
         "env_local_exists": ENV_LOCAL_PATH.exists(),
         "redis_key": REDIS_B2_SESSION_KEY,
@@ -858,7 +807,6 @@ if __name__ == "__main__":
         "saved_session_exists": bool(existing_state),
         "saved_cookies_count": len(existing_state.get("cookies") or []) if isinstance(existing_state, dict) else 0,
         "last_account_email": existing_state.get("last_account_email", "") if isinstance(existing_state, dict) else "",
-        "local_backup_path": str(LOCAL_B2_STATE_PATH),
     }
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     if not ping_res.get("ok"):
