@@ -589,23 +589,33 @@ def run_step01_chromium(target_email: str) -> bool:
                 raise TimeoutError("Pendaftaran gagal tiba di laman 'sign-up-thank-you' dalam tempoh 180 saat.")
 
             # -------------------------------------------------------------
-            # [LAPISAN 5: SIMPAN KUKI BERSIH KE REDIS & JEDA 10 SAAT SEBELUM TUTUP PELAYAR]
+            # [LAPISAN 5: BUKA GOOGLE.COM, SIMPAN KUKI BERSIH KE REDIS & JEDA 10 SAAT]
             # -------------------------------------------------------------
-            print("\n[*] [REDIS CAMOUFOX] Mengeksport & mengemas kini kuki + data pelayar lengkap ke Redis...")
+            print("\n[*] [NAVIGASI BERSIH] Membuka https://www.google.com/ sebelum kemas kini kuki Redis...")
+            try:
+                page.goto("https://www.google.com/", wait_until="domcontentloaded", timeout=30000)
+                human_delay(1.2, 2.5)
+            except Exception as nav_exc:
+                print(f"[!] [NAVIGASI BERSIH] Info buka Google: {nav_exc}")
+
+            print("[*] [REDIS CAMOUFOX] Mengeksport & mengemas kini kuki bersih + data pelayar ke Redis...")
             try:
                 fresh_state = b2_session.export_b2_browser_state(context, page)
-                save_res = camoufox_seed.save_camoufox_state_to_redis(
-                    fresh_state,
-                    stage_label="CAMOUFOX_POST_THANK_YOU",
-                )
-                print(
-                    f"[✓] [REDIS CAMOUFOX] ok={save_res.get('ok')} | "
-                    f"{save_res.get('cookies_count')} kuki, "
-                    f"{save_res.get('origins_count')} origin, "
-                    f"{save_res.get('indexed_db_count')} IndexedDB, "
-                    f"{save_res.get('session_storage_origins')} sessionStorage "
-                    f"-> {save_res.get('redis_key')}"
-                )
+                if fresh_state.get("cookies"):
+                    save_res = camoufox_seed.save_camoufox_state_to_redis(
+                        fresh_state,
+                        stage_label="CAMOUFOX_POST_THANK_YOU_GOOGLE",
+                    )
+                    print(
+                        f"[✓] [REDIS CAMOUFOX] ok={save_res.get('ok')} | "
+                        f"{save_res.get('cookies_count')} kuki, "
+                        f"{save_res.get('origins_count')} origin, "
+                        f"{save_res.get('indexed_db_count')} IndexedDB, "
+                        f"{save_res.get('session_storage_origins')} sessionStorage "
+                        f"-> {save_res.get('redis_key')}"
+                    )
+                else:
+                    print("[!] [REDIS CAMOUFOX] Senarai kuki kosong selepas navigasi — simpanan Redis sedia ada dikekalkan.")
             except Exception as save_exc:
                 print(f"[!] [REDIS CAMOUFOX] Gagal kemas kini sesi: {save_exc}")
 

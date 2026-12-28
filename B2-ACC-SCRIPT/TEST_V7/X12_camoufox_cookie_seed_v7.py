@@ -39,14 +39,11 @@ from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
 
 b2_session = importlib.import_module("X08_redis_session_v7")
 FORCED_BROWSER_LOCALE: str = b2_session.FORCED_BROWSER_LOCALE
-TEMP_DIR: Path = b2_session.TEMP_DIR
-TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
 CAMOUFOX_REDIS_KEY = os.getenv(
     "B2_V7_CAMOUFOX_REDIS_KEY",
     "b2:acc_script:v7:camoufox_state",
 ).strip()
-CAMOUFOX_MANUAL_JSON_PATH: Path = ROOT_DIR / "temp" / "kuki_manual_baru_v7.json"
 COOKIE_EDITOR_URL = "https://addons.mozilla.org/en-US/firefox/addon/cookie-editor/"
 
 
@@ -140,6 +137,10 @@ def save_camoufox_state_to_redis(
     state_dict["session_storage"] = ss_map
     state_dict["cookie_domains"] = cookie_domains
     state_dict["cookie_names"] = cookie_names
+    if cookie_domains:
+        primary_domain = next((d.lstrip(".") for d in cookie_domains if d.lstrip(".")), "")
+        if primary_domain and "backblaze.com" not in primary_domain:
+            state_dict["site"] = f"https://{primary_domain}"
     state_dict["source_engine"] = "camoufox_v7"
     state_dict["stage_label"] = stage_label
 
@@ -239,12 +240,11 @@ def run_camoufox_cookie_seed(start_url: str = "") -> None:
         print("  [Enter] = Ambil JSON dari clipboard (selepas Export -> JSON di Cookie-Editor)")
         print("  live    = Eksport terus sesi Camoufox yang sedang terbuka")
         print("  paste   = Tampal JSON secara manual (taip EOF untuk simpan)")
-        print("  file    = Baca dari temp/camoufox_manual_cookies.json")
         print("  q       = Tutup pelayar & keluar\n")
 
         try:
             while True:
-                cmd = input("Arahan [Enter/live/paste/file/q]: ").strip().lower()
+                cmd = input("Arahan [Enter/live/paste/q]: ").strip().lower()
                 if cmd == "q":
                     break
 
@@ -257,13 +257,6 @@ def run_camoufox_cookie_seed(start_url: str = "") -> None:
                     stage_label = "CAMOUFOX_LIVE_EXPORT"
                 elif cmd == "paste":
                     state_dict = _parse_cookie_payload(_read_multiline_paste())
-                elif cmd == "file":
-                    if not CAMOUFOX_MANUAL_JSON_PATH.exists():
-                        print(f"[!] Fail tidak wujud: {CAMOUFOX_MANUAL_JSON_PATH}")
-                        continue
-                    state_dict = _parse_cookie_payload(
-                        CAMOUFOX_MANUAL_JSON_PATH.read_text(encoding="utf-8", errors="ignore")
-                    )
                 else:
                     state_dict = _parse_cookie_payload(_read_clipboard_text())
                     if state_dict is None:
@@ -301,7 +294,6 @@ if __name__ == "__main__":
             "redis_configured": store.is_configured(),
             "forced_locale": FORCED_BROWSER_LOCALE,
             "storage_mode": "REDIS_ONLY",
-            "manual_json_path": str(CAMOUFOX_MANUAL_JSON_PATH),
         }, indent=2, ensure_ascii=False))
     else:
         run_camoufox_cookie_seed(args.url)
