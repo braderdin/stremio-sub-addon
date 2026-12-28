@@ -195,19 +195,15 @@ def _attach_auto_cookie_guard(context) -> None:
         pass
 
 
-def _launch_real_windows_edge(port: int = 9222):
-    """Melancarkan Microsoft Edge asli dalam WSL2 (960x600) menggunakan pipe Playwright terus."""
+def _launch_real_windows_edge(port: int = 9222, storage_state=None):
+    """Melancarkan Microsoft Edge asli dalam WSL2 (960x600, Ephemeral Context + Redis)."""
     if not EDGE_LINUX_BINARY.exists():
         raise FileNotFoundError(f"Binari Microsoft Edge tidak ditemui: {EDGE_LINUX_BINARY}")
 
-    EDGE_LINUX_PROFILE.mkdir(parents=True, exist_ok=True)
     pw = sync_playwright().start()
-    context = pw.chromium.launch_persistent_context(
-        user_data_dir=str(EDGE_LINUX_PROFILE),
+    browser = pw.chromium.launch(
         executable_path=str(EDGE_LINUX_BINARY),
         headless=False,
-        viewport={"width": 960, "height": 600},
-        locale=FORCED_BROWSER_LOCALE,
         ignore_default_args=["--enable-automation"],
         args=[
             "--no-sandbox",
@@ -222,10 +218,17 @@ def _launch_real_windows_edge(port: int = 9222):
             "--disable-save-password-bubble",
         ],
     )
+    context_kwargs = {
+        "viewport": {"width": 960, "height": 600},
+        "locale": FORCED_BROWSER_LOCALE,
+    }
+    if isinstance(storage_state, dict) and storage_state:
+        context_kwargs["storage_state"] = storage_state
+
+    context = browser.new_context(**context_kwargs)
     _attach_auto_cookie_guard(context)
-    page = context.pages[0] if context.pages else context.new_page()
-    browser = context.browser
-    print("[✓] [REAL EDGE V6] Pelayar Microsoft Edge asli (960x600, WSL2) + Auto Cookie Guard bersedia!")
+    page = context.new_page()
+    print("[✓] [REAL EDGE V7] Pelayar Microsoft Edge asli (960x600, Ephemeral Context + Auto Cookie Guard) bersedia!")
     return pw, browser, context, page, None
 
 
@@ -349,20 +352,19 @@ def process_b2_account(acc_data: dict, active_page=None, active_context=None) ->
     key_name = acc_data["key_name"]
     acc_idx = acc_data["index"]
 
-    pw, browser, context, page, edge_proc = _launch_real_windows_edge(port=9222)
+    saved_edge_state = b2_session.load_b2_session_from_redis()
+    pw, browser, context, page, edge_proc = _launch_real_windows_edge(port=9222, storage_state=saved_edge_state)
     with nullcontext(browser):
         try:
             # -------------------------------------------------------------
-            # [REAL EDGE V7: SUNTIK KUKI & SESI DARI KUNCI REDIS EDGE SAHAJA]
+            # [REAL EDGE V7: EPHEMERAL CONTEXT + SUNTIKAN SESI REDIS EDGE]
             # -------------------------------------------------------------
-            saved_edge_state = b2_session.load_b2_session_from_redis()
             if isinstance(saved_edge_state, dict) and saved_edge_state.get("cookies"):
                 try:
-                    context.add_cookies(saved_edge_state["cookies"])
                     b2_session.inject_b2_session_scripts(context, saved_edge_state)
-                    print(f"[✓] [REDIS EDGE] Menyuntik {len(saved_edge_state['cookies'])} kuki dari {b2_session.REDIS_B2_SESSION_KEY} ke Edge.")
+                    print(f"[✓] [REDIS EDGE] Memuatkan {len(saved_edge_state['cookies'])} kuki dari {b2_session.REDIS_B2_SESSION_KEY} ke Ephemeral Edge.")
                 except Exception as inj_exc:
-                    print(f"[!] [REDIS EDGE] Info suntikan kuki Edge: {inj_exc}")
+                    print(f"[!] [REDIS EDGE] Info suntikan skrip sesi Edge: {inj_exc}")
             print("[✓] [REAL EDGE V6] Menggunakan cap jari TLS/HTTP2 Microsoft Edge tulen (960x600).")
 
             # -------------------------------------------------------------

@@ -223,18 +223,38 @@ def _read_multiline_paste() -> str:
 # -------------------------------------------------------------
 def run_camoufox_cookie_seed(start_url: str = "") -> None:
     print(f"[X12] Kunci Redis baharu: {CAMOUFOX_REDIS_KEY} | locale={FORCED_BROWSER_LOCALE} | geoip=True")
-    with Camoufox(headless=False, geoip=True, locale=FORCED_BROWSER_LOCALE) as browser:
-        context = browser.new_context(
-            viewport={"width": 1280, "height": 720},
-            locale=FORCED_BROWSER_LOCALE,
-            extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
+    saved_state = load_camoufox_state_from_redis()
+    if isinstance(saved_state, dict) and saved_state.get("cookies"):
+        print(
+            f"[X12] Sesi Redis dimuatkan: {len(saved_state['cookies'])} kuki | "
+            f"domain={saved_state.get('cookie_domains', [])}"
         )
+
+    with Camoufox(headless=False, geoip=True, locale=FORCED_BROWSER_LOCALE) as browser:
+        context_kwargs: Dict[str, Any] = {
+            "viewport": {"width": 1280, "height": 720},
+            "locale": FORCED_BROWSER_LOCALE,
+            "extra_http_headers": {"Accept-Language": "en-US,en;q=0.9"},
+        }
+        if isinstance(saved_state, dict) and saved_state.get("cookies"):
+            context_kwargs["storage_state"] = saved_state
+
+        context = browser.new_context(**context_kwargs)
+        if isinstance(saved_state, dict) and saved_state.get("cookies") and hasattr(b2_session, "inject_b2_session_scripts"):
+            try:
+                b2_session.inject_b2_session_scripts(context, saved_state)
+            except Exception as inj_exc:
+                print(f"[!] [X12] Info suntikan skrip sesi: {inj_exc}")
+
         page = context.new_page()
         page.goto(COOKIE_EDITOR_URL, wait_until="domcontentloaded", timeout=45000)
 
-        if start_url:
-            tab2 = context.new_page()
-            tab2.goto(start_url, wait_until="domcontentloaded", timeout=45000)
+        target_url = (start_url or "").strip() or (
+            str(saved_state.get("site") or "").strip() if isinstance(saved_state, dict) else ""
+        )
+        tab2 = context.new_page()
+        if target_url:
+            tab2.goto(target_url, wait_until="domcontentloaded", timeout=45000)
 
         print("\nArahan terminal:")
         print("  [Enter] = Ambil JSON dari clipboard (selepas Export -> JSON di Cookie-Editor)")
