@@ -467,7 +467,8 @@ def import_manual_cookies_to_redis(cookies_file: Optional[Path] = None) -> Dict[
                 if nc is not None:
                     normalized_cookies.append(nc)
     elif isinstance(parsed_json, dict):
-        raw_list = parsed_json.get("cookies") if isinstance(parsed_json.get("cookies"), list) else []
+        raw_cookies_val = parsed_json.get("cookies")
+        raw_list = raw_cookies_val if isinstance(raw_cookies_val, list) else []
         for item in raw_list:
             if isinstance(item, dict):
                 nc = _normalize_playwright_cookie(item)

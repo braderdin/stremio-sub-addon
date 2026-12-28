@@ -22,7 +22,7 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
         sys.path.insert(0, p)
 
 # Pustaka Pelayar
-from camoufox.sync_api import Camoufox
+from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
 
 # Pengurus Sesi Redis & Bahasa en-US (V6)
 b2_session = importlib.import_module("b2_redis_session_v6")

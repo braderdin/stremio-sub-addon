@@ -14,7 +14,7 @@ import pydub
 import speech_recognition
 
 # Enjin Pelayar Stealth Camoufox
-from camoufox.sync_api import Camoufox
+from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
 
 # -------------------------------------------------------------
 # Penyelarasan Jalur Direktori (sys.path)
@@ -372,7 +372,7 @@ def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 
                     recognizer = speech_recognition.Recognizer()
                     with speech_recognition.AudioFile(wav_file) as src:
                         audio_data = recognizer.record(src)
-                        transcribed_text = recognizer.recognize_google(audio_data)
+                        transcribed_text = recognizer.recognize_google(audio_data)  # type: ignore[attr-defined]
 
                     print(f"[✓] Teks audio berjaya dikesan: '{transcribed_text}'")
 
