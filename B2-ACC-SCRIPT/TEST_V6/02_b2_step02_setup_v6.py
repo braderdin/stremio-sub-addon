@@ -325,38 +325,3 @@ if __name__ == "__main__":
             "vlm_dim_px": b2_advisor.VLM_TARGET_DIM_PX,
         }, indent=2, ensure_ascii=False))
 
-# -------------------------------------------------------------
-# Fungsi Turnstile Setup V6 (selepas kata laluan, sebelum Next)
-# -------------------------------------------------------------
-def _wait_for_password_field(page, timeout_s: float = 8.0) -> bool:
-    """Tunggu medan kata laluan muncul ATAU Turnstile aktif."""
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        try:
-            if page.locator('input[type="password"]:visible').first.is_visible(timeout=500):
-                return True
-            for frame in page.frames:
-                if "turnstile" in (frame.url or "").lower():
-                    return True
-        except Exception:
-            pass
-        time.sleep(0.25)
-    return False
-
-def resolve_cloudflare_turnstile_setup(page, max_retries: int = 15):
-    """Klik Turnstile Cloudflare semasa Setup Kata Laluan."""
-    for _ in range(max_retries):
-        try:
-            for frame in page.frames:
-                if "challenges.cloudflare.com" in frame.url or "turnstile" in frame.url:
-                    chk = frame.query_selector('input[type=checkbox], .ctp-checkbox-label')
-                    if chk:
-                        print('[*] [SETUP TURNSTILE] Mengklik cabaran Cloudflare...')
-                        chk.click()
-                        page.wait_for_timeout(2500)
-            content = page.content().lower()
-            if "just a moment" not in content and "attention required" not in content:
-                break
-        except Exception:
-            continue
-        page.wait_for_timeout(2000)
