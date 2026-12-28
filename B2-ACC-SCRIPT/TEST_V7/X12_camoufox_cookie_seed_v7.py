@@ -46,8 +46,7 @@ CAMOUFOX_REDIS_KEY = os.getenv(
     "B2_V7_CAMOUFOX_REDIS_KEY",
     "b2:acc_script:v7:camoufox_state",
 ).strip()
-CAMOUFOX_LOCAL_STATE_PATH: Path = TEMP_DIR / "b2_v7_camoufox_state.json"
-CAMOUFOX_MANUAL_JSON_PATH: Path = ROOT_DIR / "temp" / "camoufox_manual_cookies.json"
+CAMOUFOX_MANUAL_JSON_PATH: Path = ROOT_DIR / "temp" / "kuki_manual_baru_v7.json"
 COOKIE_EDITOR_URL = "https://addons.mozilla.org/en-US/firefox/addon/cookie-editor/"
 
 
@@ -129,14 +128,20 @@ def save_camoufox_state_to_redis(
     *,
     stage_label: str = "CAMOUFOX_SEED_MANUAL",
 ) -> Dict[str, Any]:
-    """Menyimpan state Camoufox secara kekal (tanpa TTL) ke Redis berasingan."""
-    TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    """Menyimpan semua kuki (tanpa had) & data pelayar terus ke Redis sahaja (tiada fail lokal)."""
+    all_cookies = state_dict.get("cookies") or []
+    origins = state_dict.get("origins") or []
+    ss_map = state_dict.get("session_storage") or {}
+    cookie_domains = sorted({str(c.get("domain") or "") for c in all_cookies if isinstance(c, dict) and c.get("domain")})
+    cookie_names = sorted({str(c.get("name") or "") for c in all_cookies if isinstance(c, dict) and c.get("name")})
+
+    state_dict["cookies"] = all_cookies
+    state_dict["origins"] = origins
+    state_dict["session_storage"] = ss_map
+    state_dict["cookie_domains"] = cookie_domains
+    state_dict["cookie_names"] = cookie_names
     state_dict["source_engine"] = "camoufox_v7"
     state_dict["stage_label"] = stage_label
-    CAMOUFOX_LOCAL_STATE_PATH.write_text(
-        json.dumps(state_dict, indent=2, ensure_ascii=False),
-        encoding="utf-8",
-    )
 
     store = b2_session.UpstashPermanentStore()
     if not store.is_configured():
@@ -147,25 +152,55 @@ def save_camoufox_state_to_redis(
         }
 
     raw_bytes = json.dumps(state_dict, separators=(",", ":")).encode("utf-8")
+    compressed_b64 = base64.b64encode(zlib.compress(raw_bytes, level=9)).decode("ascii")
+    idb_count = sum(len(o.get("indexedDB") or []) for o in origins if isinstance(o, dict))
+    ss_origins = len(ss_map) if isinstance(ss_map, dict) else 0
+
     envelope = {
-        "compressed_b64": base64.b64encode(zlib.compress(raw_bytes, level=9)).decode("ascii"),
+        "compressed_b64": compressed_b64,
         "captured_at_utc": state_dict.get("captured_at_utc", ""),
         "source_engine": "camoufox_v7",
         "stage_label": stage_label,
         "forced_locale": FORCED_BROWSER_LOCALE,
-        "cookies_count": len(state_dict.get("cookies") or []),
-        "cookie_domains": state_dict.get("cookie_domains") or [],
+        "cookies_count": len(all_cookies),
+        "cookie_domains": cookie_domains,
+        "origins_count": len(origins),
+        "indexed_db_count": idb_count,
+        "session_storage_origins": ss_origins,
     }
     res = store.set_permanent(CAMOUFOX_REDIS_KEY, json.dumps(envelope, separators=(",", ":")))
     return {
         "ok": bool(res.get("ok")),
         "redis_key": CAMOUFOX_REDIS_KEY,
         "transport": res.get("transport", ""),
-        "cookies_count": envelope["cookies_count"],
-        "cookie_domains": envelope["cookie_domains"],
-        "local_backup_path": str(CAMOUFOX_LOCAL_STATE_PATH),
+        "cookies_count": len(all_cookies),
+        "cookie_domains": cookie_domains,
+        "origins_count": len(origins),
+        "indexed_db_count": idb_count,
+        "session_storage_origins": ss_origins,
         "error": res.get("error"),
     }
+
+
+def load_camoufox_state_from_redis() -> Optional[Dict[str, Any]]:
+    """Membaca semua kuki & data pelayar Camoufox terus daripada Redis sahaja."""
+    store = b2_session.UpstashPermanentStore()
+    if not store.is_configured():
+        return None
+    try:
+        res = store.get_value(CAMOUFOX_REDIS_KEY)
+        raw_val = res.get("result")
+        if not raw_val:
+            return None
+        envelope = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
+        if isinstance(envelope, dict) and envelope.get("compressed_b64"):
+            raw_json = zlib.decompress(base64.b64decode(str(envelope["compressed_b64"]))).decode("utf-8")
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, dict) and parsed.get("cookies"):
+                return parsed
+    except Exception as exc:
+        print(f"[!] [REDIS CAMOUFOX] Info bacaan sesi: {exc}")
+    return None
 
 
 def _read_multiline_paste() -> str:
@@ -265,7 +300,8 @@ if __name__ == "__main__":
             "redis_key": CAMOUFOX_REDIS_KEY,
             "redis_configured": store.is_configured(),
             "forced_locale": FORCED_BROWSER_LOCALE,
-            "local_backup_path": str(CAMOUFOX_LOCAL_STATE_PATH),
+            "storage_mode": "REDIS_ONLY",
+            "manual_json_path": str(CAMOUFOX_MANUAL_JSON_PATH),
         }, indent=2, ensure_ascii=False))
     else:
         run_camoufox_cookie_seed(args.url)
