@@ -301,6 +301,10 @@ def run_step02(page, activation_link: str, b2_password: str, human_delay, human_
     except Exception as e:
         print(f"[!] Pemilihan wilayah: {e}")
 
+    # 2b. Turnstile Setup V6 (selepas Langkah 2, sebelum Langkah 3)
+    if _wait_for_password_field(target_page, timeout_s=8.0):
+        resolve_cloudflare_turnstile_setup(target_page, max_retries=15)
+
     # 3. Tandakan Checkbox Terma (Terms of Service) & sahkan berjaya ditanda
     print("[*] Menandakan persetujuan Terma Perkhidmatan...")
     tos_checkbox = target_page.locator('.ant-checkbox-input, input[type="checkbox"]').first

@@ -622,3 +622,5 @@ if __name__ == "__main__":
         }, indent=2, ensure_ascii=False))
     else:
         run_step01_chromium(args.email)
+
+
