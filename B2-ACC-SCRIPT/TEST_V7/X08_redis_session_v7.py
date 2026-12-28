@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # ==============================================================================
-# PROJEK: STREMIO-SUB-ADDON (B2-ACC-SCRIPT - TEST_V6)
-# MODUL : b2_redis_session_v6.py
+# PROJEK: STREMIO-SUB-ADDON (B2-ACC-SCRIPT - TEST_V7)
+# MODUL : X08_redis_session_v7.py
 # FUNGSI:
 #   1. Membaca UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN, dan REDIS_TCP_URL
 #      daripada /home/braderdin/stremio-sub-addon/.env.local.
@@ -35,7 +35,7 @@ from typing import Any, Callable, Dict, List, Optional
 # -------------------------------------------------------------
 # Penyelarasan Laluan Direktori (sys.path)
 # -------------------------------------------------------------
-CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V6
+CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V7
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
 ROOT_DIR = PARENT_DIR.parent                            # .../stremio-sub-addon
 TEST_DIR = PARENT_DIR / "TEST"
@@ -848,7 +848,7 @@ if __name__ == "__main__":
 
     summary = {
         "ok": bool(ping_res.get("ok")),
-        "module": "b2_redis_session_v6",
+        "module": "X08_redis_session_v7",
         "mode": "DRY_RUN" if args.dry_run else "CHECK",
         "env_local_path": str(ENV_LOCAL_PATH),
         "env_local_exists": ENV_LOCAL_PATH.exists(),

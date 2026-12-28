@@ -10,7 +10,7 @@ from pathlib import Path
 # -------------------------------------------------------------
 # Penyelarasan Laluan Direktori (sys.path)
 # -------------------------------------------------------------
-CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V6
+CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V7
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
 ROOT_DIR = PARENT_DIR.parent                            # .../stremio-sub-addon
 TEST_DIR = PARENT_DIR / "TEST"
@@ -19,8 +19,8 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-b2_advisor = importlib.import_module("b2_vlm_llm_advisor_v6")
-step01_cap = importlib.import_module("02_b2_step01_chromium_v6")
+b2_advisor = importlib.import_module("X09_vlm_llm_advisor_v7")
+step01_cap = importlib.import_module("X02_b2_step01_chromium_v7")
 
 
 def dismiss_cookie_banner_smart(page, human_delay=None) -> bool:
@@ -319,7 +319,7 @@ if __name__ == "__main__":
         obs = b2_advisor.get_b2_observer()
         print(json.dumps({
             "ok": True,
-            "module": "02_b2_step02_setup_v6",
+            "module": "X04_b2_step02_setup_v7",
             "mode": "DRY_RUN",
             "observer_enabled": obs.enabled,
             "vlm_dim_px": b2_advisor.VLM_TARGET_DIM_PX,

@@ -12,7 +12,7 @@ from pathlib import Path
 # -------------------------------------------------------------
 # Penyelarasan Laluan Direktori (sys.path)
 # -------------------------------------------------------------
-CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V6
+CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V7
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
 ROOT_DIR = PARENT_DIR.parent                            # .../stremio-sub-addon
 TEST_DIR = PARENT_DIR / "TEST"
@@ -25,8 +25,8 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
 from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
 
 # Pengurus Sesi Redis & Bahasa en-US (V6)
-b2_session = importlib.import_module("b2_redis_session_v6")
-b2_advisor = importlib.import_module("b2_vlm_llm_advisor_v6")
+b2_session = importlib.import_module("X08_redis_session_v7")
+b2_advisor = importlib.import_module("X09_vlm_llm_advisor_v7")
 FORCED_BROWSER_LOCALE = b2_session.FORCED_BROWSER_LOCALE
 
 # Import modul tetapan & emel
@@ -41,11 +41,11 @@ except ModuleNotFoundError:
     email_handler = importlib.import_module("01_b2_email_handler")
 
 # Import langkah-langkah kerja (Step 1 versi V6, Step 2-5 versi sedia ada)
-step01 = importlib.import_module("02_b2_step01_signup_v6")
-step02 = importlib.import_module("02_b2_step02_setup_v6")
-step03 = importlib.import_module("02_b2_step03_login_2fa_v6")
-step04 = importlib.import_module("02_b2_step04_bucket_cors_v6")
-step05 = importlib.import_module("02_b2_step05_app_keys_v6")
+step01 = importlib.import_module("X03_b2_step01_signup_v7")
+step02 = importlib.import_module("X04_b2_step02_setup_v7")
+step03 = importlib.import_module("X05_b2_step03_login_2fa_v7")
+step04 = importlib.import_module("X06_b2_step04_bucket_cors_v7")
+step05 = importlib.import_module("X07_b2_step05_app_keys_v7")
 
 
 # -------------------------------------------------------------
@@ -468,7 +468,7 @@ if __name__ == "__main__":
         st = b2_session.load_b2_session_from_redis()
         print(json.dumps({
             "ok": True,
-            "module": "02_b2_browser_worker_v6",
+            "module": "X01_b2_browser_worker_v7",
             "mode": "DRY_RUN",
             "forced_locale": FORCED_BROWSER_LOCALE,
             "redis_key": b2_session.REDIS_B2_SESSION_KEY,

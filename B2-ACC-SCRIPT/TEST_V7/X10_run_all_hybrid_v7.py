@@ -10,7 +10,7 @@ from pathlib import Path
 # -------------------------------------------------------------
 # Penyelarasan Laluan Direktori (sys.path)
 # -------------------------------------------------------------
-CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V6
+CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V7
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
 ROOT_DIR = PARENT_DIR.parent                            # .../stremio-sub-addon
 TEST_DIR = PARENT_DIR / "TEST"
@@ -21,11 +21,12 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
 
 # Import modul konfigurasi asal, pengurus sesi Redis & modul pekerja Camoufox V6
 b2_config = importlib.import_module("00_b2_config")
-b2_session = importlib.import_module("b2_redis_session_v6")
-browser_worker_v6 = importlib.import_module("02_b2_browser_worker_v6")
+b2_session = importlib.import_module("X08_redis_session_v7")
+camoufox_seed = importlib.import_module("X12_camoufox_cookie_seed_v7")
+browser_worker_v6 = importlib.import_module("X01_b2_browser_worker_v7")
 
 # Import modul tugas kecil Pelayar 1 V6 (Camoufox + Sesi Redis + en-US)
-step01_chromium = importlib.import_module("02_b2_step01_chromium_v6")
+step01_chromium = importlib.import_module("X02_b2_step01_chromium_v7")
 
 
 def sync_env_file(output_path: Path, all_accounts_dict: dict):
@@ -115,7 +116,7 @@ def main():
             #    Daftar Emel & Captcha -> Tunggu Emel Gmail -> Step 2 Setup ->
             #    Step 3 2FA -> Simpan Kuki Redis -> Step 4 Bucket -> Step 5 Keys
             # -------------------------------------------------------------
-            saved_redis = b2_session.load_b2_session_from_redis() or {}
+            saved_redis = camoufox_seed.load_camoufox_state_from_redis() or {}
             has_edge_profile = (b2_config.TEMP_DIR / "linux_edge_profile_v6").exists()
             if (
                 str(saved_redis.get("last_account_email") or "").lower() == email.lower()
@@ -167,14 +168,14 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if args.dry_run:
-        st = b2_session.load_b2_session_from_redis()
+        st = camoufox_seed.load_camoufox_state_from_redis()
         print(json.dumps({
             "ok": True,
-            "module": "run_all_v6_hybrid",
+            "module": "X10_run_all_hybrid_v7",
             "mode": "DRY_RUN",
             "total_accounts_in_queue": len(b2_config.ACCOUNTS_QUEUE),
             "forced_locale": b2_session.FORCED_BROWSER_LOCALE,
-            "redis_key": b2_session.REDIS_B2_SESSION_KEY,
+            "redis_key": camoufox_seed.CAMOUFOX_REDIS_KEY,
             "saved_session_exists": bool(st),
             "step01_module": step01_chromium.__name__,
             "worker_module": browser_worker_v6.__name__,

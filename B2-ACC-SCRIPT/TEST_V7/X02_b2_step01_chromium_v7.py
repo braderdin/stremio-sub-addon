@@ -19,7 +19,7 @@ from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
 # -------------------------------------------------------------
 # Penyelarasan Jalur Direktori (sys.path)
 # -------------------------------------------------------------
-CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V6
+CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V7
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
 ROOT_DIR = PARENT_DIR.parent                            # .../stremio-sub-addon
 TEST_DIR = PARENT_DIR / "TEST"
@@ -29,8 +29,9 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
         sys.path.insert(0, p)
 
 # Pengurus Sesi Redis, VLM Advisor & Bahasa en-US (V6)
-b2_session = importlib.import_module("b2_redis_session_v6")
-b2_advisor = importlib.import_module("b2_vlm_llm_advisor_v6")
+b2_session = importlib.import_module("X08_redis_session_v7")
+b2_advisor = importlib.import_module("X09_vlm_llm_advisor_v7")
+camoufox_seed = importlib.import_module("X12_camoufox_cookie_seed_v7")
 FORCED_BROWSER_LOCALE = b2_session.FORCED_BROWSER_LOCALE
 
 
@@ -425,7 +426,11 @@ def run_step01_chromium(target_email: str) -> bool:
     print(f"👉 Sasaran Emel: {target_email} | Bahasa: {FORCED_BROWSER_LOCALE}")
     print("=" * 75)
 
-    saved_state = b2_session.load_b2_session_from_redis()
+    saved_state = camoufox_seed.load_camoufox_state_from_redis()
+    if saved_state:
+        print(f"[✓] [REDIS CAMOUFOX] Memuatkan {len(saved_state.get('cookies') or [])} kuki dari {camoufox_seed.CAMOUFOX_REDIS_KEY}")
+    else:
+        print(f"[*] [REDIS CAMOUFOX] Tiada kuki tersimpan dalam {camoufox_seed.CAMOUFOX_REDIS_KEY} (mula bersih).")
 
     with Camoufox(headless=False, geoip=True, locale=FORCED_BROWSER_LOCALE) as browser:
         context_kwargs = {
@@ -584,8 +589,26 @@ def run_step01_chromium(target_email: str) -> bool:
                 raise TimeoutError("Pendaftaran gagal tiba di laman 'sign-up-thank-you' dalam tempoh 180 saat.")
 
             # -------------------------------------------------------------
-            # [LAPISAN 5: JEDA 10 SAAT SEBELUM TUTUP PELAYAR]
+            # [LAPISAN 5: SIMPAN KUKI BERSIH KE REDIS & JEDA 10 SAAT SEBELUM TUTUP PELAYAR]
             # -------------------------------------------------------------
+            print("\n[*] [REDIS CAMOUFOX] Mengeksport & mengemas kini kuki + data pelayar lengkap ke Redis...")
+            try:
+                fresh_state = b2_session.export_b2_browser_state(context, page)
+                save_res = camoufox_seed.save_camoufox_state_to_redis(
+                    fresh_state,
+                    stage_label="CAMOUFOX_POST_THANK_YOU",
+                )
+                print(
+                    f"[✓] [REDIS CAMOUFOX] ok={save_res.get('ok')} | "
+                    f"{save_res.get('cookies_count')} kuki, "
+                    f"{save_res.get('origins_count')} origin, "
+                    f"{save_res.get('indexed_db_count')} IndexedDB, "
+                    f"{save_res.get('session_storage_origins')} sessionStorage "
+                    f"-> {save_res.get('redis_key')}"
+                )
+            except Exception as save_exc:
+                print(f"[!] [REDIS CAMOUFOX] Gagal kemas kini sesi: {save_exc}")
+
             print("\n" + "=" * 65)
             print("⏳ [SELESAI] Halaman thank-you dicapai! Menunggu 10 saat sebelum menutup pelayar...")
             print("=" * 65)
@@ -610,13 +633,14 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if args.dry_run:
-        st = b2_session.load_b2_session_from_redis()
+        st = camoufox_seed.load_camoufox_state_from_redis()
         print(json.dumps({
             "ok": True,
-            "module": "02_b2_step01_chromium_v6",
+            "module": "X02_b2_step01_chromium_v7",
             "mode": "DRY_RUN",
+            "storage_mode": "REDIS_ONLY",
             "forced_locale": FORCED_BROWSER_LOCALE,
-            "redis_key": b2_session.REDIS_B2_SESSION_KEY,
+            "redis_key": camoufox_seed.CAMOUFOX_REDIS_KEY,
             "saved_session_exists": bool(st),
             "saved_cookies_count": len(st.get("cookies") or []) if isinstance(st, dict) else 0,
         }, indent=2, ensure_ascii=False))

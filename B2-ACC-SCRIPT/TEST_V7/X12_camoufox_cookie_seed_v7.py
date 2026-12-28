@@ -37,7 +37,7 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
 
 from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
 
-b2_session = importlib.import_module("X08_redis_session_v6")
+b2_session = importlib.import_module("X08_redis_session_v7")
 FORCED_BROWSER_LOCALE: str = b2_session.FORCED_BROWSER_LOCALE
 TEMP_DIR: Path = b2_session.TEMP_DIR
 TEMP_DIR.mkdir(parents=True, exist_ok=True)
