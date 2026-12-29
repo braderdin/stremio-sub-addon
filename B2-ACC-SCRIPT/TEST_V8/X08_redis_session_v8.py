@@ -360,11 +360,21 @@ def _normalize_playwright_cookie(raw_c: Dict[str, Any]) -> Optional[Dict[str, An
     domain = str(raw_c.get("domain") or ".backblaze.com").strip()
     if not name:
         return None
-    if not domain.startswith(".") and "." in domain:
-        domain = f".{domain}"
+    is_host_prefix = name.startswith("__Host-")
+    is_secure_prefix = name.startswith("__Secure-")
+    google_host_only_names = {"GAPS", "LSID", "OSID", "ACCOUNT_CHOOSER", "__Host-GAPS", "__Host-1PLSID", "__Host-3PLSID"}
 
-    path_val = str(raw_c.get("path") or "/").strip() or "/"
-    secure = bool(raw_c.get("secure", True))
+    if is_host_prefix or (domain.lstrip(".") == "accounts.google.com" and name in google_host_only_names):
+        domain = domain.lstrip(".")
+    elif "hostOnly" in raw_c:
+        # Format Cookie-Editor: tambah titik hanya jika hostOnly=False
+        if raw_c.get("hostOnly") is False and not domain.startswith(".") and "." in domain:
+            domain = f".{domain}"
+        elif raw_c.get("hostOnly") is True:
+            domain = domain.lstrip(".")
+
+    path_val = "/" if is_host_prefix else (str(raw_c.get("path") or "/").strip() or "/")
+    secure = True if (is_host_prefix or is_secure_prefix) else bool(raw_c.get("secure", True))
     http_only = bool(raw_c.get("httpOnly", False))
 
     raw_ss = str(raw_c.get("sameSite") or "").strip().lower()
@@ -781,8 +791,12 @@ def merge_storage_states(base_state: Optional[Dict[str, Any]], handoff_state: Op
             continue
         for c in (src.get("cookies") or []):
             if isinstance(c, dict) and c.get("name") and c.get("domain"):
-                key = (str(c["domain"]), str(c["name"]), str(c.get("path") or "/"))
-                cookie_map[key] = c
+                nc = _normalize_playwright_cookie(c)
+                if nc is None:
+                    continue
+                # Kunci kanonik tanpa titik depan supaya .accounts.google.com & accounts.google.com tidak bertindih
+                key = (str(nc["domain"]).lstrip(".").lower(), str(nc["name"]), str(nc.get("path") or "/"))
+                cookie_map[key] = nc
     merged["cookies"] = list(cookie_map.values())
     if isinstance(handoff_state, dict) and handoff_state.get("origins"):
         merged["origins"] = handoff_state["origins"]

@@ -571,18 +571,129 @@ def run_step01_chromium(target_email: str) -> bool:
                 human_delay(1.5, 3.5)
 
             # -------------------------------------------------------------
-            # [LAPISAN 4: SERAHAN & GELUNG PEMANTAU SEHINGGA THANK-YOU]
+            # [LAPISAN 4: SERAHAN PINTAR + REFRESH PEMULIHAN + PEMANTAU VLM]
             # -------------------------------------------------------------
-            submit_btn = target_frame.locator('button:has-text("Get Started Free"), input[value="Get Started Free"], button#form-submit').first
-            if not submit_btn.is_visible():
-                submit_btn = page.locator('button:has-text("Get Started Free"), input[value="Get Started Free"]').first
+            def _find_email_box_fresh():
+                em_selectors = [
+                    'input[type="email"]',
+                    'input[name="email"]',
+                    'input[id*="email" i]',
+                    'input[placeholder*="email" i]',
+                ]
+                for frm in [page, *page.frames]:
+                    for sel in em_selectors:
+                        try:
+                            loc = frm.locator(sel).first
+                            if loc.is_visible(timeout=1000):
+                                return loc, frm
+                        except Exception:
+                            continue
+                return None, page
 
-            print("[*] Menekan butang 'Get Started Free'...")
-            submit_btn.click()
+            def _find_submit_button():
+                btn_selectors = (
+                    'button#form-submit, button:has-text("Get Started Free"), '
+                    'input[value="Get Started Free"], button[type="submit"]:has-text("Get Started")'
+                )
+                for frm in [target_frame, page, *page.frames]:
+                    try:
+                        cand = frm.locator(btn_selectors).first
+                        if cand.is_visible(timeout=1200):
+                            return cand
+                    except Exception:
+                        continue
+                return None
+
+            def _click_get_started_smart(attempt_num: int = 1) -> bool:
+                btn = _find_submit_button()
+                if btn is None:
+                    print("[!] Butang 'Get Started Free' tidak kelihatan pada DOM semasa.")
+                    return False
+                try:
+                    btn.scroll_into_view_if_needed(timeout=3000)
+                except Exception:
+                    pass
+
+                try:
+                    if attempt_num == 1:
+                        print("[*] Menekan butang 'Get Started Free' (klik standard)...")
+                        btn.click(timeout=5000)
+                    elif attempt_num == 2:
+                        print("[*] Menekan semula butang 'Get Started Free' (klik koordinat tetikus + Enter)...")
+                        box = btn.bounding_box()
+                        if box:
+                            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                            time.sleep(0.25)
+                            page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                        else:
+                            btn.click(force=True, timeout=5000)
+                        try:
+                            if email_locator is not None:
+                                email_locator.press("Enter")
+                        except Exception:
+                            pass
+                    else:
+                        print(f"[*] Menekan semula butang 'Get Started Free' (percubaan #{attempt_num} JS + requestSubmit)...")
+                        btn.evaluate(
+                            "(el) => { el.scrollIntoView({block: 'center'}); el.click(); "
+                            "if (el.form && typeof el.form.requestSubmit === 'function') { el.form.requestSubmit(); } }"
+                        )
+                    return True
+                except Exception as click_exc:
+                    print(f"[!] Info klik butang 'Get Started Free' (#{attempt_num}): {click_exc}")
+                    try:
+                        btn.evaluate("(el) => el.click()")
+                        return True
+                    except Exception:
+                        return False
+
+            def _reload_refill_and_submit(reload_num: int) -> bool:
+                nonlocal email_locator, target_frame
+                print(f"\n[🔄] [REFRESH PEMULIHAN #{reload_num}] Memuat semula halaman pendaftaran untuk segarkan borang & skrip...")
+                try:
+                    page.goto(target_url, wait_until="load", timeout=45000)
+                except Exception:
+                    page.reload(wait_until="load", timeout=45000)
+                human_delay(2.0, 3.5)
+
+                resolve_cloudflare_turnstile(page, max_retries=1)
+                try:
+                    c_btn = page.locator("#onetrust-accept-btn-handler, button:has-text('Accept All Cookies')").first
+                    if c_btn.is_visible(timeout=1500):
+                        c_btn.click()
+                        human_delay(0.8, 1.5)
+                except Exception:
+                    pass
+
+                fresh_em, fresh_frm = _find_email_box_fresh()
+                if fresh_em is None:
+                    print("[!] Kotak emel belum muncul selepas refresh halaman.")
+                    return False
+                email_locator = fresh_em
+                target_frame = fresh_frm
+
+                if page.locator("#emailRecaptcha").is_visible():
+                    solve_captcha_target(page, target_mode="signup")
+                    human_delay(1.0, 2.0)
+
+                print(f"[*] Mengisi semula emel selepas refresh: {target_email}")
+                robust_human_type(email_locator, page, target_email)
+                human_delay(1.0, 2.0)
+
+                if page.locator("#emailRecaptcha").is_visible():
+                    solve_captcha_target(page, target_mode="signup")
+                    human_delay(1.0, 2.0)
+
+                return _click_get_started_smart(1)
+
+            click_attempts = 1
+            reload_attempts = 0
+            _click_get_started_smart(click_attempts)
             human_delay(2.5, 4.0)
 
             print("[*] Memantau proses pendaftaran sehingga tiba di 'sign-up-thank-you' (had 180 saat)...")
             start_watchdog = time.time()
+            last_vlm_check_ts = 0.0
             reached_thank_you = False
 
             while time.time() - start_watchdog < 180:
@@ -592,22 +703,30 @@ def run_step01_chromium(target_email: str) -> bool:
                     reached_thank_you = True
                     break
 
+                # Semak juga melalui teks DOM halaman jika SPA sudah bertukar ke paparan Thank You tanpa ubah URL
+                try:
+                    body_txt = page.inner_text("body", timeout=1500).lower()
+                    if (
+                        "thank you for signing up" in body_txt
+                        or "we've sent an activation email" in body_txt
+                        or "sent an activation email" in body_txt
+                    ):
+                        print("[✓] [DOM THANK-YOU] Paparan pengesahan pendaftaran dikesan pada kandungan halaman!")
+                        reached_thank_you = True
+                        break
+                except Exception:
+                    pass
+
                 # 1. Semak sekiranya #emailRecaptcha muncul selepas submit
                 email_recaptcha_el = page.locator("#emailRecaptcha").first
                 try:
-                    if email_recaptcha_el.is_visible(timeout=2000):
+                    if email_recaptcha_el.is_visible(timeout=1500):
                         print("[!] Captcha borang (#emailRecaptcha) aktif! Menyelesaikan...")
                         solve_captcha_target(page, target_mode="signup")
-                        human_delay(1.5, 3.5)
-
-                        # Tekan butang submit semula jika butang aktif kembali
-                        for frame in page.frames:
-                            sub = frame.locator('button#form-submit, button:has-text("Get Started Free")').first
-                            if sub.is_visible(timeout=2000):
-                                print("[*] Menekan semula butang 'Get Started Free' selepas token dihantar...")
-                                sub.click()
-                                human_delay(1.5, 4.0)
-                                break
+                        human_delay(1.5, 3.0)
+                        click_attempts += 1
+                        if _click_get_started_smart(click_attempts):
+                            human_delay(1.5, 3.5)
                 except Exception:
                     pass
 
@@ -615,12 +734,82 @@ def run_step01_chromium(target_email: str) -> bool:
                 if "security check" in page.title().lower() or "not so fast" in page.content().lower():
                     print("[!] Sekatan Security Check dikesan! Menyelesaikan...")
                     solve_captcha_target(page, target_mode="gate")
-                    human_delay(1.5, 4.0)
+                    human_delay(1.5, 3.5)
 
                 # 3. Semak Turnstile
                 resolve_cloudflare_turnstile(page, max_retries=1)
 
-                page.wait_for_timeout(3000)
+                # 4. Pengesahan VLM (baca sub-kamus 'data') + Pemulihan Klik / Refresh Halaman
+                elapsed_wd = time.time() - start_watchdog
+                if elapsed_wd >= 7.0 and (time.time() - last_vlm_check_ts) >= 12.0:
+                    last_vlm_check_ts = time.time()
+                    vlm_raw: dict = {}
+                    try:
+                        observer = b2_advisor.get_b2_observer()
+                        if observer.enabled:
+                            vlm_raw = observer.inspect_email_and_submit_state(page, target_email) or {}
+                    except Exception as vlm_exc:
+                        print(f"[!] [VLM SUBMIT] Info pemerhati: {vlm_exc}")
+
+                    raw_sub = vlm_raw.get("data")
+                    vlm_data: dict = raw_sub if isinstance(raw_sub, dict) else vlm_raw
+                    p_state = str(vlm_data.get("page_state") or "").upper()
+                    btn_still_there = _find_submit_button() is not None
+
+                    # Sahkan Thank You hanya jika URL berubah ATAU butang daftar sudah hilang dari DOM
+                    if (vlm_data.get("thank_you_reached") or p_state == "SIGNUP_THANK_YOU_REACHED") and (
+                        "sign-up-thank-you" in page.url.lower() or not btn_still_there
+                    ):
+                        print("[✓] [VLM SUBMIT] VLM + DOM mengesahkan paparan 'Thank You' sudah muncul!")
+                        reached_thank_you = True
+                        break
+
+                    if vlm_data.get("captcha_blocking") or p_state == "CAPTCHA_BLOCKING_SUBMIT":
+                        print("[!] [VLM SUBMIT] Captcha dikesan menghalang serahan! Menyelesaikan...")
+                        solve_captcha_target(page, target_mode="signup")
+                        human_delay(1.5, 3.0)
+                        click_attempts += 1
+                        _click_get_started_smart(click_attempts)
+                        human_delay(1.5, 3.5)
+                        continue
+
+                    if vlm_data.get("validation_error_visible") or p_state == "EMAIL_VALIDATION_ERROR":
+                        print("[!] [VLM SUBMIT] Ralat pengesahan emel dikesan! Menaip semula emel & klik...")
+                        try:
+                            robust_human_type(email_locator, page, target_email)
+                            human_delay(1.0, 2.0)
+                        except Exception:
+                            pass
+                        click_attempts += 1
+                        _click_get_started_smart(click_attempts)
+                        human_delay(1.5, 3.5)
+                        continue
+
+                    if btn_still_there and "sign-up" in page.url.lower():
+                        # Jika sudah 2x klik gagal berganjak, muat semula (refresh) halaman + masuk emel + klik!
+                        if click_attempts >= 2 and reload_attempts < 3:
+                            reload_attempts += 1
+                            click_attempts = 1
+                            _reload_refill_and_submit(reload_attempts)
+                            human_delay(2.0, 3.5)
+                        else:
+                            print(
+                                f"[!] [PEMULIHAN KLIK V8] Borang masih terbuka pada {int(elapsed_wd)}s "
+                                f"(vlm_state={p_state or 'FORM_OPEN'}). Mengesahkan input & klik semula..."
+                            )
+                            try:
+                                curr_val = str(email_locator.input_value(timeout=1500) or "").strip()
+                                if curr_val.lower() != target_email.lower():
+                                    print("[*] Medan emel kosong/berubah — mengisi semula sasaran emel...")
+                                    robust_human_type(email_locator, page, target_email)
+                                    human_delay(0.8, 1.5)
+                            except Exception:
+                                pass
+                            click_attempts += 1
+                            _click_get_started_smart(click_attempts)
+                            human_delay(2.0, 3.5)
+
+                page.wait_for_timeout(2500)
 
             if not reached_thank_you:
                 raise TimeoutError("Pendaftaran gagal tiba di laman 'sign-up-thank-you' dalam tempoh 180 saat.")

@@ -19,6 +19,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 import sys
 import urllib.request
 import zipfile
@@ -177,14 +178,66 @@ def _parse_cookie_payload(raw_text: str) -> Optional[Dict[str, Any]]:
     }
 
 
+MAX_EDGE_COOKIES = 300
+
+
+def _prune_priority_edge_cookies(cookies: List[Dict[str, Any]], max_count: int = MAX_EDGE_COOKIES) -> List[Dict[str, Any]]:
+    """Menapis kuki tamat tempoh/Backblaze dan mengekalkan maksimum 300 kuki keutamaan (Google & WAF dahulu)."""
+    now_ts = time.time()
+    priority_domains = (
+        "google.", "googleapis.com", "gstatic.com", "youtube.com",
+        "googleusercontent.com", "cloudflare.com", "hcaptcha.com", "recaptcha.net",
+    )
+    waf_names = ("cf_clearance", "__cf_bm", "_cfuvid", "optanon", "__secure-1psid", "__secure-3psid", "sid", "hsid", "ssid", "apisid", "sapisid")
+
+    dedup: Dict[tuple, Dict[str, Any]] = {}
+    for c in cookies:
+        if not isinstance(c, dict):
+            continue
+        dom = str(c.get("domain") or "").strip().lower()
+        name = str(c.get("name") or "").strip()
+        if not dom or not name or "backblaze.com" in dom:
+            continue
+        exp = c.get("expires")
+        if isinstance(exp, (int, float)) and exp > 0 and exp < (now_ts - 60):
+            continue
+        key = (dom, str(c.get("path") or "/"), name)
+        dedup[key] = c
+
+    def _score(c: Dict[str, Any]) -> tuple:
+        dom = str(c.get("domain") or "").lower()
+        name = str(c.get("name") or "").lower()
+        is_google_or_sec = 1 if any(p in dom for p in priority_domains) else 0
+        is_auth_or_waf = 1 if any(w in name for w in waf_names) else 0
+        exp = c.get("expires")
+        exp_val = float(exp) if isinstance(exp, (int, float)) and exp > 0 else (now_ts + 86400 * 30)
+        return (is_google_or_sec, is_auth_or_waf, exp_val)
+
+    ranked = sorted(dedup.values(), key=_score, reverse=True)
+    return ranked[:max_count]
+
+
 def save_edge_state_to_redis(
     state_dict: Dict[str, Any],
     *,
     stage_label: str = "EDGE_SEED_MANUAL",
 ) -> Dict[str, Any]:
-    """Menyimpan semua kuki & data pelayar Edge terus ke Redis sahaja (tanpa TTL)."""
-    all_cookies = state_dict.get("cookies") or []
-    origins = state_dict.get("origins") or []
+    """Menyimpan maksimum 300 kuki keutamaan & data pelayar Edge terus ke Redis sahaja (tanpa TTL)."""
+    raw_cookies = state_dict.get("cookies") or []
+    all_cookies = _prune_priority_edge_cookies(raw_cookies, max_count=MAX_EDGE_COOKIES)
+    raw_origins = state_dict.get("origins") or []
+    # Kekalkan origin Google/penting sahaja & elak muatan IndexedDB gergasi melebihi had bandwith Upstash
+    origins = []
+    for o in raw_origins:
+        if not isinstance(o, dict):
+            continue
+        orig_url = str(o.get("origin") or "").lower()
+        if "backblaze.com" in orig_url:
+            continue
+        o_clean = dict(o)
+        if len(json.dumps(o_clean, separators=(",", ":"))) > 120_000:
+            o_clean.pop("indexedDB", None)
+        origins.append(o_clean)
     ss_map = state_dict.get("session_storage") or {}
     cookie_domains = sorted({str(c.get("domain") or "") for c in all_cookies if isinstance(c, dict) and c.get("domain")})
     cookie_names = sorted({str(c.get("name") or "") for c in all_cookies if isinstance(c, dict) and c.get("name")})
@@ -286,6 +339,17 @@ def run_edge_cookie_seed(start_url: str = "") -> None:
     EDGE_LINUX_PROFILE.mkdir(parents=True, exist_ok=True)
     ext_dir = _ensure_cookie_editor_extension()
     saved_state = load_edge_state_from_redis()
+
+    # Buang fail SQLite Cookies lama pada profil cakera jika Redis mempunyai kuki supaya tidak berlaku CookieMismatch
+    if isinstance(saved_state, dict) and saved_state.get("cookies"):
+        for sub_dir in ("Default", "Profile 1"):
+            for c_file in ("Cookies", "Cookies-journal"):
+                stale_db = EDGE_LINUX_PROFILE / sub_dir / c_file
+                if stale_db.exists():
+                    try:
+                        stale_db.unlink()
+                    except Exception:
+                        pass
     saved_cookies: List[Dict[str, Any]] = []
     if isinstance(saved_state, dict) and isinstance(saved_state.get("cookies"), list):
         for item in saved_state["cookies"]:
@@ -334,7 +398,21 @@ def run_edge_cookie_seed(start_url: str = "") -> None:
         )
         context.add_init_script(EDGE_STEALTH_INIT_JS)
         if saved_cookies:
-            context.add_cookies(saved_cookies)  # pyright: ignore[reportArgumentType]
+            try:
+                context.add_cookies(saved_cookies)  # pyright: ignore[reportArgumentType]
+            except Exception as bulk_exc:
+                injected_ok = 0
+                skipped_bad = 0
+                for single_c in saved_cookies:
+                    try:
+                        context.add_cookies([single_c])  # pyright: ignore[reportArgumentType]
+                        injected_ok += 1
+                    except Exception:
+                        skipped_bad += 1
+                print(
+                    f"[!] [X13] Suntikan pukal ditolak ({bulk_exc}); "
+                    f"berjaya suntik {injected_ok}/{len(saved_cookies)} kuki (dilangkau={skipped_bad})."
+                )
             if isinstance(saved_state, dict) and hasattr(b2_session, "inject_b2_session_scripts"):
                 try:
                     b2_session.inject_b2_session_scripts(context, saved_state)
