@@ -18,6 +18,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -120,14 +121,68 @@ def _parse_cookie_payload(raw_text: str) -> Optional[Dict[str, Any]]:
     }
 
 
+MAX_CAMOUFOX_COOKIES = 300
+
+
+def _prune_priority_camoufox_cookies(cookies: List[Dict[str, Any]], max_count: int = MAX_CAMOUFOX_COOKIES) -> List[Dict[str, Any]]:
+    """Menapis kuki tamat tempoh/Backblaze dan mengekalkan maksimum 300 kuki keutamaan (Google & WAF dahulu)."""
+    now_ts = time.time()
+    priority_domains = (
+        "google.", "googleapis.com", "gstatic.com", "youtube.com",
+        "googleusercontent.com", "cloudflare.com", "hcaptcha.com", "recaptcha.net",
+    )
+    waf_names = (
+        "cf_clearance", "__cf_bm", "_cfuvid", "optanon",
+        "__secure-1psid", "__secure-3psid", "sid", "hsid", "ssid", "apisid", "sapisid",
+    )
+
+    dedup: Dict[tuple, Dict[str, Any]] = {}
+    for c in cookies:
+        if not isinstance(c, dict):
+            continue
+        dom = str(c.get("domain") or "").strip().lower()
+        name = str(c.get("name") or "").strip()
+        if not dom or not name or "backblaze.com" in dom:
+            continue
+        exp = c.get("expires")
+        if isinstance(exp, (int, float)) and exp > 0 and exp < (now_ts - 60):
+            continue
+        key = (dom.lstrip("."), str(c.get("path") or "/"), name)
+        dedup[key] = c
+
+    def _score(c: Dict[str, Any]) -> tuple:
+        dom = str(c.get("domain") or "").lower()
+        name = str(c.get("name") or "").lower()
+        is_google_or_sec = 1 if any(p in dom for p in priority_domains) else 0
+        is_auth_or_waf = 1 if any(w in name for w in waf_names) else 0
+        exp = c.get("expires")
+        exp_val = float(exp) if isinstance(exp, (int, float)) and exp > 0 else (now_ts + 86400 * 30)
+        return (is_google_or_sec, is_auth_or_waf, exp_val)
+
+    ranked = sorted(dedup.values(), key=_score, reverse=True)
+    return ranked[:max_count]
+
+
 def save_camoufox_state_to_redis(
     state_dict: Dict[str, Any],
     *,
     stage_label: str = "CAMOUFOX_SEED_MANUAL",
 ) -> Dict[str, Any]:
-    """Menyimpan semua kuki (tanpa had) & data pelayar terus ke Redis sahaja (tiada fail lokal)."""
-    all_cookies = state_dict.get("cookies") or []
-    origins = state_dict.get("origins") or []
+    """Menyimpan maksimum 300 kuki keutamaan & data pelayar Camoufox terus ke Redis sahaja (tanpa TTL)."""
+    raw_cookies = state_dict.get("cookies") or []
+    all_cookies = _prune_priority_camoufox_cookies(raw_cookies, max_count=MAX_CAMOUFOX_COOKIES)
+    raw_origins = state_dict.get("origins") or []
+    origins = []
+    for o in raw_origins:
+        if not isinstance(o, dict):
+            continue
+        orig_url = str(o.get("origin") or "").lower()
+        if "backblaze.com" in orig_url:
+            continue
+        o_clean = dict(o)
+        if len(json.dumps(o_clean, separators=(",", ":"))) > 120_000:
+            o_clean.pop("indexedDB", None)
+        origins.append(o_clean)
     ss_map = state_dict.get("session_storage") or {}
     cookie_domains = sorted({str(c.get("domain") or "") for c in all_cookies if isinstance(c, dict) and c.get("domain")})
     cookie_names = sorted({str(c.get("name") or "") for c in all_cookies if isinstance(c, dict) and c.get("name")})
@@ -287,7 +342,29 @@ def run_camoufox_cookie_seed(start_url: str = "") -> None:
                     print("[!] Data JSON kuki tidak sah atau kosong.")
                     continue
 
-                print(json.dumps(save_camoufox_state_to_redis(state_dict, stage_label=stage_label), indent=2, ensure_ascii=False))
+                cleaned_new_cookies = [
+                    c for c in (state_dict.get("cookies") or [])
+                    if isinstance(c, dict) and "backblaze.com" not in str(c.get("domain") or "").lower()
+                ]
+                if not cleaned_new_cookies:
+                    print("[!] Tiada kuki sah bukan Backblaze ditemui — simpanan Redis sedia ada dikekalkan.")
+                    continue
+
+                state_dict["cookies"] = cleaned_new_cookies
+                state_dict["origins"] = [
+                    o for o in (state_dict.get("origins") or [])
+                    if isinstance(o, dict) and "backblaze.com" not in str(o.get("origin") or "").lower()
+                ]
+                merged_state = b2_session.merge_storage_states(saved_state, state_dict) or state_dict
+                merged_cookies = [
+                    c for c in (merged_state.get("cookies") or [])
+                    if isinstance(c, dict) and "backblaze.com" not in str(c.get("domain") or "").lower()
+                ]
+                merged_state["cookies"] = merged_cookies
+                save_res = save_camoufox_state_to_redis(merged_state, stage_label=stage_label)
+                if save_res.get("ok"):
+                    saved_state = merged_state
+                print(json.dumps(save_res, indent=2, ensure_ascii=False))
         finally:
             try:
                 context.close()

@@ -13,8 +13,8 @@ from pathlib import Path
 import pydub
 import speech_recognition
 
-# Enjin Pelayar Microsoft Edge Stealth (Playwright)
-from playwright.sync_api import sync_playwright
+# Enjin Pelayar Stealth Camoufox
+from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
 
 # -------------------------------------------------------------
 # Penyelarasan Jalur Direktori (sys.path)
@@ -28,27 +28,11 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-# Pengurus Sesi Redis, VLM Advisor & Bahasa en-US (V8 Edge Only)
+# Pengurus Sesi Redis, VLM Advisor & Bahasa en-US (V6)
 b2_session = importlib.import_module("X08_redis_session_v8")
 b2_advisor = importlib.import_module("X09_vlm_llm_advisor_v8")
+camoufox_seed = importlib.import_module("X12_camoufox_cookie_seed_v8")
 FORCED_BROWSER_LOCALE = b2_session.FORCED_BROWSER_LOCALE
-EDGE_LINUX_BINARY = Path("/usr/bin/microsoft-edge")
-EDGE_STEALTH_INIT_JS = """
-(() => {
-  try {
-    Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-  } catch (_) {}
-  try {
-    Object.defineProperty(navigator, 'language', { get: () => 'en-US' });
-    Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
-  } catch (_) {}
-  try {
-    if (!window.chrome) {
-      window.chrome = { runtime: {} };
-    }
-  } catch (_) {}
-})();
-"""
 
 
 # -------------------------------------------------------------
@@ -438,48 +422,27 @@ def run_step01_chromium(target_email: str) -> bool:
     - Jeda 10 saat sebelum menutup pelayar secara bersih.
     """
     print("\n" + "=" * 75)
-    print("🌐 [PELAYAR 1: MICROSOFT EDGE STEALTH V8] Memulakan Pendaftaran Awal")
+    print("🦊 [PELAYAR 1: CAMOUFOX STEALTH V6] Memulakan Pendaftaran Awal")
     print(f"👉 Sasaran Emel: {target_email} | Bahasa: {FORCED_BROWSER_LOCALE}")
     print("=" * 75)
 
-    if not EDGE_LINUX_BINARY.exists():
-        raise FileNotFoundError(f"Binari Microsoft Edge tidak ditemui: {EDGE_LINUX_BINARY}")
-
-    saved_state = b2_session.load_b2_session_from_redis()
+    saved_state = camoufox_seed.load_camoufox_state_from_redis()
     if saved_state:
-        print(f"[✓] [REDIS EDGE] Memuatkan {len(saved_state.get('cookies') or [])} kuki dari {b2_session.REDIS_B2_SESSION_KEY}")
+        print(f"[✓] [REDIS CAMOUFOX] Memuatkan {len(saved_state.get('cookies') or [])} kuki dari {camoufox_seed.CAMOUFOX_REDIS_KEY}")
     else:
-        print(f"[*] [REDIS EDGE] Tiada kuki tersimpan dalam {b2_session.REDIS_B2_SESSION_KEY} (mula bersih).")
+        print(f"[*] [REDIS CAMOUFOX] Tiada kuki tersimpan dalam {camoufox_seed.CAMOUFOX_REDIS_KEY} (mula bersih).")
 
-    pw = sync_playwright().start()
-    browser = pw.chromium.launch(
-        executable_path=str(EDGE_LINUX_BINARY),
-        headless=False,
-        ignore_default_args=["--enable-automation"],
-        args=[
-            "--no-sandbox",
-            "--disable-blink-features=AutomationControlled",
-            "--window-size=1280,720",
-            "--window-position=40,40",
-            "--lang=en-US",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-sync",
-            "--hide-crash-restore-bubble",
-            "--disable-save-password-bubble",
-        ],
-    )
-    try:
+    with Camoufox(headless=False, geoip=True, locale=FORCED_BROWSER_LOCALE, i_know_what_im_doing=True) as browser:
         context_kwargs = {
             "viewport": {"width": 1280, "height": 720},
             "locale": FORCED_BROWSER_LOCALE,
             "extra_http_headers": {"Accept-Language": "en-US,en;q=0.9"},
+            "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
         }
-        if isinstance(saved_state, dict) and saved_state:
+        if saved_state:
             context_kwargs["storage_state"] = saved_state
 
         context = browser.new_context(**context_kwargs)
-        context.add_init_script(EDGE_STEALTH_INIT_JS)
         b2_session.inject_b2_session_scripts(context, saved_state)
         page = context.new_page()
 
@@ -571,129 +534,18 @@ def run_step01_chromium(target_email: str) -> bool:
                 human_delay(1.5, 3.5)
 
             # -------------------------------------------------------------
-            # [LAPISAN 4: SERAHAN PINTAR + REFRESH PEMULIHAN + PEMANTAU VLM]
+            # [LAPISAN 4: SERAHAN & GELUNG PEMANTAU SEHINGGA THANK-YOU]
             # -------------------------------------------------------------
-            def _find_email_box_fresh():
-                em_selectors = [
-                    'input[type="email"]',
-                    'input[name="email"]',
-                    'input[id*="email" i]',
-                    'input[placeholder*="email" i]',
-                ]
-                for frm in [page, *page.frames]:
-                    for sel in em_selectors:
-                        try:
-                            loc = frm.locator(sel).first
-                            if loc.is_visible(timeout=1000):
-                                return loc, frm
-                        except Exception:
-                            continue
-                return None, page
+            submit_btn = target_frame.locator('button:has-text("Get Started Free"), input[value="Get Started Free"], button#form-submit').first
+            if not submit_btn.is_visible():
+                submit_btn = page.locator('button:has-text("Get Started Free"), input[value="Get Started Free"]').first
 
-            def _find_submit_button():
-                btn_selectors = (
-                    'button#form-submit, button:has-text("Get Started Free"), '
-                    'input[value="Get Started Free"], button[type="submit"]:has-text("Get Started")'
-                )
-                for frm in [target_frame, page, *page.frames]:
-                    try:
-                        cand = frm.locator(btn_selectors).first
-                        if cand.is_visible(timeout=1200):
-                            return cand
-                    except Exception:
-                        continue
-                return None
-
-            def _click_get_started_smart(attempt_num: int = 1) -> bool:
-                btn = _find_submit_button()
-                if btn is None:
-                    print("[!] Butang 'Get Started Free' tidak kelihatan pada DOM semasa.")
-                    return False
-                try:
-                    btn.scroll_into_view_if_needed(timeout=3000)
-                except Exception:
-                    pass
-
-                try:
-                    if attempt_num == 1:
-                        print("[*] Menekan butang 'Get Started Free' (klik standard)...")
-                        btn.click(timeout=5000)
-                    elif attempt_num == 2:
-                        print("[*] Menekan semula butang 'Get Started Free' (klik koordinat tetikus + Enter)...")
-                        box = btn.bounding_box()
-                        if box:
-                            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-                            time.sleep(0.25)
-                            page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-                        else:
-                            btn.click(force=True, timeout=5000)
-                        try:
-                            if email_locator is not None:
-                                email_locator.press("Enter")
-                        except Exception:
-                            pass
-                    else:
-                        print(f"[*] Menekan semula butang 'Get Started Free' (percubaan #{attempt_num} JS + requestSubmit)...")
-                        btn.evaluate(
-                            "(el) => { el.scrollIntoView({block: 'center'}); el.click(); "
-                            "if (el.form && typeof el.form.requestSubmit === 'function') { el.form.requestSubmit(); } }"
-                        )
-                    return True
-                except Exception as click_exc:
-                    print(f"[!] Info klik butang 'Get Started Free' (#{attempt_num}): {click_exc}")
-                    try:
-                        btn.evaluate("(el) => el.click()")
-                        return True
-                    except Exception:
-                        return False
-
-            def _reload_refill_and_submit(reload_num: int) -> bool:
-                nonlocal email_locator, target_frame
-                print(f"\n[🔄] [REFRESH PEMULIHAN #{reload_num}] Memuat semula halaman pendaftaran untuk segarkan borang & skrip...")
-                try:
-                    page.goto(target_url, wait_until="load", timeout=45000)
-                except Exception:
-                    page.reload(wait_until="load", timeout=45000)
-                human_delay(2.0, 3.5)
-
-                resolve_cloudflare_turnstile(page, max_retries=1)
-                try:
-                    c_btn = page.locator("#onetrust-accept-btn-handler, button:has-text('Accept All Cookies')").first
-                    if c_btn.is_visible(timeout=1500):
-                        c_btn.click()
-                        human_delay(0.8, 1.5)
-                except Exception:
-                    pass
-
-                fresh_em, fresh_frm = _find_email_box_fresh()
-                if fresh_em is None:
-                    print("[!] Kotak emel belum muncul selepas refresh halaman.")
-                    return False
-                email_locator = fresh_em
-                target_frame = fresh_frm
-
-                if page.locator("#emailRecaptcha").is_visible():
-                    solve_captcha_target(page, target_mode="signup")
-                    human_delay(1.0, 2.0)
-
-                print(f"[*] Mengisi semula emel selepas refresh: {target_email}")
-                robust_human_type(email_locator, page, target_email)
-                human_delay(1.0, 2.0)
-
-                if page.locator("#emailRecaptcha").is_visible():
-                    solve_captcha_target(page, target_mode="signup")
-                    human_delay(1.0, 2.0)
-
-                return _click_get_started_smart(1)
-
-            click_attempts = 1
-            reload_attempts = 0
-            _click_get_started_smart(click_attempts)
+            print("[*] Menekan butang 'Get Started Free'...")
+            submit_btn.click()
             human_delay(2.5, 4.0)
 
             print("[*] Memantau proses pendaftaran sehingga tiba di 'sign-up-thank-you' (had 180 saat)...")
             start_watchdog = time.time()
-            last_vlm_check_ts = 0.0
             reached_thank_you = False
 
             while time.time() - start_watchdog < 180:
@@ -703,30 +555,22 @@ def run_step01_chromium(target_email: str) -> bool:
                     reached_thank_you = True
                     break
 
-                # Semak juga melalui teks DOM halaman jika SPA sudah bertukar ke paparan Thank You tanpa ubah URL
-                try:
-                    body_txt = page.inner_text("body", timeout=1500).lower()
-                    if (
-                        "thank you for signing up" in body_txt
-                        or "we've sent an activation email" in body_txt
-                        or "sent an activation email" in body_txt
-                    ):
-                        print("[✓] [DOM THANK-YOU] Paparan pengesahan pendaftaran dikesan pada kandungan halaman!")
-                        reached_thank_you = True
-                        break
-                except Exception:
-                    pass
-
                 # 1. Semak sekiranya #emailRecaptcha muncul selepas submit
                 email_recaptcha_el = page.locator("#emailRecaptcha").first
                 try:
-                    if email_recaptcha_el.is_visible(timeout=1500):
+                    if email_recaptcha_el.is_visible(timeout=2000):
                         print("[!] Captcha borang (#emailRecaptcha) aktif! Menyelesaikan...")
                         solve_captcha_target(page, target_mode="signup")
-                        human_delay(1.5, 3.0)
-                        click_attempts += 1
-                        if _click_get_started_smart(click_attempts):
-                            human_delay(1.5, 3.5)
+                        human_delay(1.5, 3.5)
+
+                        # Tekan butang submit semula jika butang aktif kembali
+                        for frame in page.frames:
+                            sub = frame.locator('button#form-submit, button:has-text("Get Started Free")').first
+                            if sub.is_visible(timeout=2000):
+                                print("[*] Menekan semula butang 'Get Started Free' selepas token dihantar...")
+                                sub.click()
+                                human_delay(1.5, 4.0)
+                                break
                 except Exception:
                     pass
 
@@ -734,82 +578,12 @@ def run_step01_chromium(target_email: str) -> bool:
                 if "security check" in page.title().lower() or "not so fast" in page.content().lower():
                     print("[!] Sekatan Security Check dikesan! Menyelesaikan...")
                     solve_captcha_target(page, target_mode="gate")
-                    human_delay(1.5, 3.5)
+                    human_delay(1.5, 4.0)
 
                 # 3. Semak Turnstile
                 resolve_cloudflare_turnstile(page, max_retries=1)
 
-                # 4. Pengesahan VLM (baca sub-kamus 'data') + Pemulihan Klik / Refresh Halaman
-                elapsed_wd = time.time() - start_watchdog
-                if elapsed_wd >= 7.0 and (time.time() - last_vlm_check_ts) >= 12.0:
-                    last_vlm_check_ts = time.time()
-                    vlm_raw: dict = {}
-                    try:
-                        observer = b2_advisor.get_b2_observer()
-                        if observer.enabled:
-                            vlm_raw = observer.inspect_email_and_submit_state(page, target_email) or {}
-                    except Exception as vlm_exc:
-                        print(f"[!] [VLM SUBMIT] Info pemerhati: {vlm_exc}")
-
-                    raw_sub = vlm_raw.get("data")
-                    vlm_data: dict = raw_sub if isinstance(raw_sub, dict) else vlm_raw
-                    p_state = str(vlm_data.get("page_state") or "").upper()
-                    btn_still_there = _find_submit_button() is not None
-
-                    # Sahkan Thank You hanya jika URL berubah ATAU butang daftar sudah hilang dari DOM
-                    if (vlm_data.get("thank_you_reached") or p_state == "SIGNUP_THANK_YOU_REACHED") and (
-                        "sign-up-thank-you" in page.url.lower() or not btn_still_there
-                    ):
-                        print("[✓] [VLM SUBMIT] VLM + DOM mengesahkan paparan 'Thank You' sudah muncul!")
-                        reached_thank_you = True
-                        break
-
-                    if vlm_data.get("captcha_blocking") or p_state == "CAPTCHA_BLOCKING_SUBMIT":
-                        print("[!] [VLM SUBMIT] Captcha dikesan menghalang serahan! Menyelesaikan...")
-                        solve_captcha_target(page, target_mode="signup")
-                        human_delay(1.5, 3.0)
-                        click_attempts += 1
-                        _click_get_started_smart(click_attempts)
-                        human_delay(1.5, 3.5)
-                        continue
-
-                    if vlm_data.get("validation_error_visible") or p_state == "EMAIL_VALIDATION_ERROR":
-                        print("[!] [VLM SUBMIT] Ralat pengesahan emel dikesan! Menaip semula emel & klik...")
-                        try:
-                            robust_human_type(email_locator, page, target_email)
-                            human_delay(1.0, 2.0)
-                        except Exception:
-                            pass
-                        click_attempts += 1
-                        _click_get_started_smart(click_attempts)
-                        human_delay(1.5, 3.5)
-                        continue
-
-                    if btn_still_there and "sign-up" in page.url.lower():
-                        # Jika sudah 2x klik gagal berganjak, muat semula (refresh) halaman + masuk emel + klik!
-                        if click_attempts >= 2 and reload_attempts < 3:
-                            reload_attempts += 1
-                            click_attempts = 1
-                            _reload_refill_and_submit(reload_attempts)
-                            human_delay(2.0, 3.5)
-                        else:
-                            print(
-                                f"[!] [PEMULIHAN KLIK V8] Borang masih terbuka pada {int(elapsed_wd)}s "
-                                f"(vlm_state={p_state or 'FORM_OPEN'}). Mengesahkan input & klik semula..."
-                            )
-                            try:
-                                curr_val = str(email_locator.input_value(timeout=1500) or "").strip()
-                                if curr_val.lower() != target_email.lower():
-                                    print("[*] Medan emel kosong/berubah — mengisi semula sasaran emel...")
-                                    robust_human_type(email_locator, page, target_email)
-                                    human_delay(0.8, 1.5)
-                            except Exception:
-                                pass
-                            click_attempts += 1
-                            _click_get_started_smart(click_attempts)
-                            human_delay(2.0, 3.5)
-
-                page.wait_for_timeout(2500)
+                page.wait_for_timeout(3000)
 
             if not reached_thank_you:
                 raise TimeoutError("Pendaftaran gagal tiba di laman 'sign-up-thank-you' dalam tempoh 180 saat.")
@@ -824,7 +598,7 @@ def run_step01_chromium(target_email: str) -> bool:
             except Exception as nav_exc:
                 print(f"[!] [NAVIGASI BERSIH] Info buka Google: {nav_exc}")
 
-            print("[*] [REDIS EDGE] Mengeksport, menyemak kesihatan & menggabungkan kuki ke Redis...")
+            print("[*] [REDIS CAMOUFOX] Mengeksport, menyemak kesihatan & menggabungkan kuki ke Redis...")
             try:
                 fresh_state = b2_session.export_b2_browser_state(context, page)
                 kept_cookies = [
@@ -861,32 +635,31 @@ def run_step01_chromium(target_email: str) -> bool:
                     merged_state["cookies"] = merged_cookies
                     merged_state["cookie_domains"] = sorted({str(c.get("domain") or "") for c in merged_cookies if c.get("domain")})
                     merged_state["cookie_names"] = sorted({str(c.get("name") or "") for c in merged_cookies if c.get("name")})
-                    save_res = b2_session.save_b2_session_to_redis(
+                    save_res = camoufox_seed.save_camoufox_state_to_redis(
                         merged_state,
-                        account_email=target_email,
-                        stage_label="EDGE_STEP01_MERGED_CLEAN",
+                        stage_label="CAMOUFOX_MERGED_CLEAN",
                     )
                     print(
-                        f"[✓] [REDIS EDGE] ok={save_res.get('ok')} | "
+                        f"[✓] [REDIS CAMOUFOX] ok={save_res.get('ok')} | "
                         f"{save_res.get('cookies_count')} kuki digabung (Google={len(new_google)}) "
                         f"-> {save_res.get('redis_key')}"
                     )
                 else:
                     print(
-                        f"[!] [REDIS EDGE] Kuki baharu tidak melepasi semakan kesihatan "
+                        f"[!] [REDIS CAMOUFOX] Kuki baharu tidak melepasi semakan kesihatan "
                         f"(Google={len(new_google)}/{len(orig_google)}, auth_intact={auth_intact}) — "
                         f"simpanan Redis sedia ada dikekalkan."
                     )
             except Exception as save_exc:
-                print(f"[!] [REDIS EDGE] Gagal kemas kini sesi: {save_exc}")
+                print(f"[!] [REDIS CAMOUFOX] Gagal kemas kini sesi: {save_exc}")
 
             print("\n" + "=" * 65)
             print("⏳ [SELESAI] Halaman thank-you dicapai! Menunggu 10 saat sebelum menutup pelayar...")
             print("=" * 65)
             for s in range(10, 0, -1):
-                print(f"   Pelayar Edge Sesi 1 akan ditutup dalam masa {s} saat...", end="\r")
+                print(f"   Pelayar Camoufox akan ditutup dalam masa {s} saat...", end="\r")
                 time.sleep(1)
-            print("\n[✓] Jeda 10 saat selesai. Menutup Pelayar Edge Sesi 1 secara bersih.\n")
+            print("\n[✓] Jeda 10 saat selesai. Menutup Pelayar 1 secara bersih.\n")
             return True
 
         finally:
@@ -895,34 +668,23 @@ def run_step01_chromium(target_email: str) -> bool:
                 context.close()
             except Exception:
                 pass
-    finally:
-        try:
-            browser.close()
-        except Exception:
-            pass
-        try:
-            pw.stop()
-        except Exception:
-            pass
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="B2 V8 Step 01: Edge Stealth Signup + Redis Session")
+    parser = argparse.ArgumentParser(description="B2 V6 Step 01: Camoufox Signup + Redis Session")
     parser.add_argument("--dry-run", action="store_true", help="Semak keserasian modul & sesi Redis tanpa buka pelayar.")
     parser.add_argument("--email", type=str, default="test@example.com", help="Emel ujian jika dijalankan terus.")
     args = parser.parse_args()
 
     if args.dry_run:
-        st = b2_session.load_b2_session_from_redis()
+        st = camoufox_seed.load_camoufox_state_from_redis()
         print(json.dumps({
             "ok": True,
             "module": "X02_b2_step01_chromium_v8",
             "mode": "DRY_RUN",
             "storage_mode": "REDIS_ONLY",
-            "browser_engine": "microsoft-edge",
-            "edge_binary_exists": EDGE_LINUX_BINARY.exists(),
             "forced_locale": FORCED_BROWSER_LOCALE,
-            "redis_key": b2_session.REDIS_B2_SESSION_KEY,
+            "redis_key": camoufox_seed.CAMOUFOX_REDIS_KEY,
             "saved_session_exists": bool(st),
             "saved_cookies_count": len(st.get("cookies") or []) if isinstance(st, dict) else 0,
         }, indent=2, ensure_ascii=False))
