@@ -857,33 +857,115 @@ def run_step01_chromium(target_email: str) -> bool:
             submit_btn.click()
             human_delay(1.5, 2.5)
 
-            # ===== PRIORITI UTAMA: CAPTCHA DAHULU, VERIFY KEMUDIAN =====
-            print("[*] [CAPTCHA FIRST] Semak captcha segera selepas klik submit...")
+            # ===== PRIORITI UTAMA: DETECT & SOLVE SEMUA 5 LAPISAN CAPTCHA =====
+            print("[*] [CAPTCHA FIRST] Detect & solve SEMUA 5 lapisan captcha...")
             
-            # Check captcha DOM segera (instant)
-            captcha_detected = False
-            try:
-                # Check #emailRecaptcha (form captcha)
-                if page.locator("#emailRecaptcha").is_visible(timeout=1000):
-                    print("[!] Captcha borang (#emailRecaptcha) aktif! Menyelesaikan...")
-                    captcha_detected = True
-                # Check reCAPTCHA popup/bframe
-                elif page.locator(".rc-imageselect, .rc-audiochallenge, #recaptcha-anchor").first.is_visible(timeout=1000):
-                    print("[!] reCAPTCHA popup dikesan! Menyelesaikan...")
-                    captcha_detected = True
-                # Check security check gate
-                elif "security check" in page.title().lower() or "not so fast" in page.content().lower():
-                    print("[!] Security Check gate dikesan! Menyelesaikan...")
-                    captcha_detected = True
-                    solve_captcha_target(page, target_mode="gate")
-                    human_delay(1.5, 3.0)
-            except Exception:
-                pass
+            def detect_and_solve_all_captcha_layers(page, target_mode="signup", max_rounds=3):
+                """
+                Detect & solve SEMUA 5 lapisan captcha secara berulang.
+                Lapisan 1: #emailRecaptcha (form captcha)
+                Lapisan 2: reCAPTCHA popup (checkbox -> image grid -> audio)
+                Lapisan 3: Security Check gate ("Security Check" / "Not so fast")
+                Lapisan 4: Cloudflare Turnstile
+                Lapisan 5: VLM verify captcha cleared
+                Return True jika semua captcha cleared, False jika stuck.
+                """
+                for round_num in range(1, max_rounds + 1):
+                    print(f"[*] [CAPTCHA LAYERS] Round {round_num}/{max_rounds} - Detect semua lapisan...")
+                    any_captcha_solved = False
+                    
+                    # ---- LAPISAN 1: #emailRecaptcha (form captcha) ----
+                    try:
+                        if page.locator("#emailRecaptcha").is_visible(timeout=1000):
+                            print("[!] [L1] Captcha borang (#emailRecaptcha) aktif! Menyelesaikan...")
+                            solve_captcha_target(page, target_mode="signup")
+                            human_delay(1.5, 3.0)
+                            any_captcha_solved = True
+                    except Exception:
+                        pass
+                    
+                    # ---- LAPISAN 2: reCAPTCHA popup (checkbox -> image grid -> audio) ----
+                    try:
+                        if page.locator(".rc-imageselect, .rc-audiochallenge, #recaptcha-anchor").first.is_visible(timeout=1000):
+                            print("[!] [L2] reCAPTCHA popup dikesan! Menyelesaikan...")
+                            solve_captcha_target(page, target_mode="signup")
+                            human_delay(1.5, 3.0)
+                            any_captcha_solved = True
+                    except Exception:
+                        pass
+                    
+                    # ---- LAPISAN 3: Security Check gate ----
+                    try:
+                        page_title = page.title().lower()
+                        page_content = page.content().lower()
+                        if "security check" in page_title or "not so fast" in page_content:
+                            print("[!] [L3] Security Check gate dikesan! Menyelesaikan...")
+                            solve_captcha_target(page, target_mode="gate")
+                            human_delay(1.5, 3.0)
+                            any_captcha_solved = True
+                    except Exception:
+                        pass
+                    
+                    # ---- LAPISAN 4: Cloudflare Turnstile ----
+                    try:
+                        resolve_cloudflare_turnstile(page, max_retries=3)
+                    except Exception:
+                        pass
+                    
+                    # ---- LAPISAN 5: VLM verify captcha cleared ----
+                    try:
+                        observer = b2_advisor.get_b2_observer()
+                        if observer.enabled:
+                            vlm_res = observer.inspect_captcha_screen(
+                                page,
+                                context_note=f"mode={target_mode}, post_layers_check_round={round_num}"
+                            )
+                            if vlm_res.get("ok"):
+                                v_data = vlm_res.get("data") or {}
+                                p_state = str(v_data.get("page_state") or "").upper()
+                                cap_vis = v_data.get("captcha_visible")
+                                ch_mode = str(v_data.get("challenge_mode") or "").upper()
+                                
+                                if (p_state == "CAPTCHA_SOLVED_OR_CLEAR" or cap_vis is False or (ch_mode == "NONE")):
+                                    print(f"[✓] [L5] VLM confirm semua captcha cleared pada round {round_num}!")
+                                    return True
+                                else:
+                                    print(f"[!] [L5] VLM: captcha masih ada (state={p_state}, mode={ch_mode})")
+                    except Exception:
+                        pass
+                    
+                    # Jika tiada captcha diselesaikan dalam round ini, kemungkinan cleared
+                    if not any_captcha_solved:
+                        # Double check dengan DOM
+                        has_recaptcha = False
+                        try:
+                            for frame in page.frames:
+                                f_url = (frame.url or "").lower()
+                                if "recaptcha" in f_url and "bframe" in f_url:
+                                    has_recaptcha = True
+                                    break
+                        except Exception:
+                            pass
+                        
+                        if not has_recaptcha and not page.locator("#emailRecaptcha").is_visible(timeout=500):
+                            page_title = page.title().lower()
+                            page_content = page.content().lower()
+                            if "security check" not in page_title and "not so fast" not in page_content:
+                                print(f"[✓] [CAPTCHA LAYERS] Tiada captcha dikesan pada round {round_num} - cleared!")
+                                return True
+                    
+                    # Tunggu sebentar sebelum round seterusnya
+                    if round_num < max_rounds:
+                        human_delay(2.0, 3.0)
+                
+                print(f"[!] [CAPTCHA LAYERS] Masih ada captcha selepas {max_rounds} round")
+                return False
             
-            # Jika captcha dikesan, solve SEGERA (LLM primary via solve_captcha_target)
-            if captcha_detected:
-                solve_captcha_target(page, target_mode="signup")
-                human_delay(1.5, 3.0)
+            # Panggil fungsi detect & solve semua lapisan
+            captcha_all_cleared = detect_and_solve_all_captcha_layers(page, target_mode="signup", max_rounds=3)
+            
+            if not captcha_all_cleared:
+                print("[⚠] Captcha tidak fully cleared, teruskan monitor...")
             
             # ===== VERIFY SUBMIT: URL CHECK SAHAJA (tiada VLM) =====
             print("[*] [VERIFY] Memantau URL untuk thank-you page...")
