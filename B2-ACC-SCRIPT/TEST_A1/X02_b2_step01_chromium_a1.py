@@ -231,6 +231,15 @@ def _solve_captcha_v7_legacy(page, target_mode: str = "signup", max_attempts: in
                         bframe.locator("#recaptcha-verify-button").first.click(force=True)
                         human_delay(1.5, 2.5)
 
+                        # [EDGE FIX] Tunggu 2-4 saat untuk reCAPTCHA proses token & tutup popup SEBELUM VLM snapshot
+                        human_delay(2.0, 4.0)
+
+                        # [EDGE FIX] Wait eksplisit untuk bframe audio hilang dari DOM (maks 5 saat)
+                        for _ in range(10):
+                            if not _is_captcha_popup_visible_dom(page):
+                                break
+                            time.sleep(0.5)
+
                         # 7. Terus snapshot & teliti guna VLM: jika sudah hilang, berhenti serta-merta
                         if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
                             return True
@@ -393,10 +402,24 @@ def _verify_captcha_cleared_with_vlm(page, target_mode: str, attempt: int) -> bo
     """
     Mengambil snapshot selepas penyelesaian audio dan menelitinya dengan VLM 512px.
     Memulangkan True jika pop-up Captcha sudah hilang/selesai (tidak perlu ulang percubaan).
+    Termasuk retry logic untuk false positive CAPTCHA_AUDIO_OPEN (Edge timing issue).
     """
     token = get_recaptcha_token(page)
     dom_popup_open = _is_captcha_popup_visible_dom(page)
 
+    if token and not dom_popup_open:
+        apply_recaptcha_token_to_page(page, token)
+        return True
+
+    # [EDGE FIX] Wait eksplisit untuk bframe audio benar-benar hilang dari DOM (maks 5 saat)
+    # sebelum panggil VLM - elak snapshot ambil semasa popup masih dalam transisi
+    for _ in range(10):
+        if not _is_captcha_popup_visible_dom(page):
+            break
+        time.sleep(0.5)
+    
+    # Re-check DOM after wait
+    dom_popup_open = _is_captcha_popup_visible_dom(page)
     if token and not dom_popup_open:
         apply_recaptcha_token_to_page(page, token)
         return True
@@ -423,6 +446,32 @@ def _verify_captcha_cleared_with_vlm(page, target_mode: str, attempt: int) -> bo
                     if token:
                         apply_recaptcha_token_to_page(page, token)
                     return True
+
+                # [EDGE FIX] Retry logic untuk false positive CAPTCHA_AUDIO_OPEN
+                # Jika token wujud, DOM popup tertutup, tapi VLM nampak state lama
+                if p_state == "CAPTCHA_AUDIO_OPEN" and token and not dom_popup_open:
+                    print(f"[⚠] [EDGE FIX] False positive CAPTCHA_AUDIO_OPEN dikesan - token ada, DOM bersih. Retry VLM sekali...")
+                    time.sleep(1.5)  # Tunggu sebentar untuk state stabil
+                    vlm_res2 = observer.inspect_captcha_screen(
+                        page,
+                        context_note=f"mode={target_mode}, post_audio_attempt={attempt}, retry_after_false_positive"
+                    )
+                    if vlm_res2.get("ok"):
+                        v_data2 = vlm_res2.get("data") or {}
+                        p_state2 = str(v_data2.get("page_state") or "").upper()
+                        cap_vis2 = v_data2.get("captcha_visible")
+                        ch_mode2 = str(v_data2.get("challenge_mode") or "").upper()
+                        dom_popup_open2 = _is_captcha_popup_visible_dom(page)
+                        
+                        if (
+                            p_state2 == "CAPTCHA_SOLVED_OR_CLEAR"
+                            or cap_vis2 is False
+                            or (ch_mode2 == "NONE" and not dom_popup_open2)
+                        ):
+                            print(f"[✓] [VLM CAPTCHA RETRY] Pop-up disahkan hilang pada retry kedua!")
+                            if token:
+                                apply_recaptcha_token_to_page(page, token)
+                            return True
 
                 print(f"[!] [VLM CAPTCHA] Pop-up susulan masih dikesan (state={p_state}, mode={ch_mode}). Meneruskan...")
                 return False
