@@ -17,7 +17,7 @@
 #        - OPR_HF_BASE_URL
 #        - OPR_HF_TOKEN
 #   3. Fail tempatan:
-#        - /home/braderdin/playground-canvas/.env.local
+#        - /home/braderdin/stremio-sub-addon/.env.local
 #   (Tiada token atau URL mentah dicetak dalam log/mesej ralat.)
 #
 # Parameter Bebas Yang Disokong (`OpenRouterCallConfig` / kwargs):
@@ -50,7 +50,7 @@
 #   <model=provider/nama-model> <preset=code> <think=off> <att=1> <time=3.52s>
 #
 # Contoh Import Di Projek Lain:
-#   from core.mini_engine.F11_hf_openrouter_client import (
+#   from core_mini_engine.F11_hf_openrouter_client import (
 #       OpenRouterCallConfig,
 #       get_openrouter_client,
 #   )
@@ -89,7 +89,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 
 # [PENANDA FUNGSI: F11_CONSTANTS]
-DEFAULT_ENV_LOCAL_PATH = Path(__file__).resolve().parents[2] / ".env.local"
+DEFAULT_ENV_LOCAL_PATH = Path(__file__).resolve().parents[1] / ".env.local"
 DEFAULT_TIMEOUT_NORMAL_SEC = 180
 DEFAULT_TIMEOUT_LONG_SEC = 300
 ALLOWED_OCR_PRESETS_PX = (384, 512, 768)
