@@ -487,7 +487,7 @@ def solve_captcha_with_llm_dom(page, target_mode: str = "signup", max_attempts: 
                 print("[🤖 LLM DOM] LLM menasihatkan CAPTCHA selesai.")
                 break
 
-            success = _execute_llm_dom_action(page, action, selector, value, target_mode)
+            success = _execute_llm_dom_action(page, action, selector or "", value or "", target_mode)
             if not success:
                 print(f"[!] LLM DOM action '{action}' failed, retrying...")
                 human_delay(2.0, 4.0)
