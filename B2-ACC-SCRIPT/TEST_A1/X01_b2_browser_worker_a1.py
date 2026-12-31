@@ -155,6 +155,7 @@ def dump_page_diagnostics(page, acc_idx: int):
 
 # -------------------------------------------------------------
 from playwright.sync_api import sync_playwright
+from X00_llm_client_a1 import llm_agent, llm_get_selector_sync
 
 EDGE_LINUX_BINARY = Path("/usr/bin/microsoft-edge")
 EDGE_LINUX_PROFILE = TEMP_DIR / "linux_edge_profile_v6"
@@ -346,6 +347,136 @@ def _smart_logout_previous_account(context, page, prev_email: str = "") -> None:
 
 # Aliran Utama Pengendali Akaun (process_b2_account - V6)
 # -------------------------------------------------------------
+
+# ================= LLM ERROR RECOVERY HELPER =================
+async def _capture_axtree_for_llm(page, max_nodes: int = 150) -> dict:
+    """Capture AXTree for LLM analysis."""
+    try:
+        root = await page.query_selector("body")
+        if not root:
+            return {}
+        ax_tree = await page.accessibility.snapshot(root=root, interesting_only=True)
+        return _truncate_axtree(ax_tree, max_nodes)
+    except Exception:
+        return {}
+
+def _truncate_axtree(node: dict, max_nodes: int, count: int = 0) -> dict:
+    if count >= max_nodes:
+        return {"role": "truncated", "name": f"... ({max_nodes} node limit)"}
+    count += 1
+    if not isinstance(node, dict):
+        return node
+    keep_keys = {"role", "name", "value", "description", "checked", "disabled", "editable", "required", "selected", "level", "children"}
+    filtered = {k: v for k, v in node.items() if k in keep_keys}
+    if "children" in filtered and isinstance(filtered["children"], list):
+        new_children = []
+        for child in filtered["children"]:
+            if count >= max_nodes:
+                break
+            new_children.append(_truncate_axtree(child, max_nodes, count))
+            count += 1
+        filtered["children"] = new_children
+    return filtered
+
+def _llm_decide_next_step(page, goal: str, history: list) -> dict:
+    """Call LLM to decide next action based on current page state."""
+    import asyncio, json
+    try:
+        # Capture AXTree
+        try:
+            loop = asyncio.get_event_loop()
+        except RuntimeError:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+        ax_tree = loop.run_until_complete(_capture_axtree_for_llm(page))
+        
+        if not ax_tree:
+            return {"action": "wait", "reason": "AXTree capture failed"}
+        
+        current_url = page.url or "unknown"
+        ax_tree_json = json.dumps(ax_tree, ensure_ascii=False)
+        history_str = json.dumps(history[-5:], ensure_ascii=False)  # last 5 actions
+        
+        # Call LLM agent mode
+        result, _ = llm_agent("decide_next_step",
+            goal=goal,
+            current_url=current_url,
+            ax_tree_json=ax_tree_json,
+            history=history_str,
+        )
+        return result
+    except Exception as e:
+        return {"action": "wait", "reason": f"LLM error: {e}"}
+
+def _execute_llm_action(page, action_dict: dict) -> bool:
+    """Execute action suggested by LLM."""
+    action = action_dict.get("action", "wait")
+    selector = action_dict.get("selector")
+    value = action_dict.get("value")
+    reason = action_dict.get("reason", "")
+    
+    print(f"[🤖 LLM RECOVERY] Action: {action} | Selector: {selector} | Reason: {reason}")
+    
+    try:
+        if action == "click" and selector:
+            loc = page.locator(selector).first
+            if loc.is_visible(timeout=3000):
+                loc.click(force=True)
+                return True
+        elif action == "fill" and selector and value:
+            loc = page.locator(selector).first
+            if loc.is_visible(timeout=3000):
+                loc.fill(value)
+                return True
+        elif action == "goto" and value:
+            page.goto(value, wait_until="domcontentloaded", timeout=30000)
+            return True
+        elif action == "wait":
+            import time
+            time.sleep(2.0)
+            return True
+        elif action == "extract":
+            # Just return success for extract
+            return True
+        elif action == "done":
+            return True
+    except Exception as e:
+        print(f"[!] LLM action execution failed: {e}")
+    return False
+
+def _run_step_with_recovery(step_name: str, step_func, goal: str, page, *args, max_retries: int = 2, **kwargs):
+    """Run a step with LLM-based error recovery."""
+    history = []
+    for attempt in range(max_retries + 1):
+        try:
+            print(f"[*] [{step_name}] Attempt {attempt + 1}/{max_retries + 1}")
+            result = step_func(page, *args, **kwargs)
+            print(f"[✓] [{step_name}] Success")
+            return result
+        except Exception as e:
+            print(f"[!] [{step_name}] Attempt {attempt + 1} failed: {e}")
+            history.append({"attempt": attempt + 1, "error": str(e), "action": "step_failed"})
+            
+            if attempt < max_retries:
+                # Ask LLM for recovery
+                print(f"[🤖] [{step_name}] Meminta LLM untuk tindakan pemulihan...")
+                decision = _llm_decide_next_step(page, goal, history)
+                action = decision.get("action", "wait")
+                history.append({"recovery_action": action, "decision": decision})
+                
+                if action != "done":
+                    _execute_llm_action(page, decision)
+                    import time
+                    time.sleep(decision.get("wait_seconds", 3.0))
+                else:
+                    print(f"[🤖] LLM menasihatkan hentikan (done).")
+                    break
+            else:
+                print(f"[!] [{step_name}] Semua percubaan gagal.")
+                raise
+    raise Exception(f"{step_name} failed after {max_retries + 1} attempts")
+
+
 def process_b2_account(acc_data: dict, active_page=None, active_context=None) -> dict:
     target_email = acc_data["email"]
     bucket_name = acc_data["bucket_name"]
@@ -386,34 +517,49 @@ def process_b2_account(acc_data: dict, active_page=None, active_context=None) ->
 
             if not skip_to_bucket:
                 # LANGKAH 1 (V6): Pantau pautan pengaktifan baharu di Gmail
-                activation_link = step01.run_step01(
-                    page, target_email, email_handler, human_delay, human_type, resolve_cloudflare_turnstile
+                activation_link = _run_step_with_recovery(
+                    "STEP01_SIGNUP", step01.run_step01,
+                    "Complete Backblaze sign-up: navigate to sign-up page, handle gate CAPTCHA, fill email, solve signup CAPTCHA, click Get Started Free, reach thank-you page",
+                    page, target_email, email_handler, human_delay, human_type, resolve_cloudflare_turnstile,
+                    max_retries=2
                 )
 
                 # LANGKAH 2: Kata Laluan, Region US West & Persetujuan Terma
                 print("\n---> [LANGKAH 2] Konfigurasi Kata Laluan & Wilayah...")
-                active_tab = step02.run_step02(
-                    page, activation_link, B2_PASSWORD, human_delay, human_type, resolve_cloudflare_turnstile
+                active_tab = _run_step_with_recovery(
+                    "STEP02_SETUP", step02.run_step02,
+                    "Complete account setup: click activation link, set password, select US West region, accept terms, reach dashboard",
+                    page, activation_link, B2_PASSWORD, human_delay, human_type, resolve_cloudflare_turnstile,
+                    max_retries=2
                 )
                 if active_tab is not None:
                     page = active_tab
 
                 # LANGKAH 3: Log Masuk & Kod 2FA (jika belum auto-login ke dashboard)
                 print("\n---> [LANGKAH 3] Log Masuk & Kod Pengesahan 2FA...")
-                step03.run_step03(
-                    page, target_email, B2_PASSWORD, email_handler, human_delay, human_type, resolve_cloudflare_turnstile
+                _run_step_with_recovery(
+                    "STEP03_LOGIN_2FA", step03.run_step03,
+                    "Complete login: fill email, click Next, fill password, click Sign In, wait for 2FA code field, get OTP from email, enter code, click Enter Code, reach buckets dashboard",
+                    page, target_email, B2_PASSWORD, email_handler, human_delay, human_type, resolve_cloudflare_turnstile,
+                    max_retries=2
                 )
 
             # LANGKAH 4: Cipta Private Bucket & Tetapkan CORS
             print("\n---> [LANGKAH 4] Cipta Bucket & Aturan CORS...")
-            bucket_id, endpoint = step04.run_step04(
-                page, bucket_name, human_delay, human_type
+            bucket_id, endpoint = _run_step_with_recovery(
+                "STEP04_BUCKET_CORS", step04.run_step04,
+                "Create private bucket and configure CORS: click Create Bucket, fill bucket name, click Create, configure CORS rules, save",
+                page, bucket_name, human_delay, human_type,
+                max_retries=2
             )
 
             # LANGKAH 5: Jana Kunci Aplikasi & Ambil Kredensial
             print("\n---> [LANGKAH 5] Menjana Kunci Aplikasi (Application Keys)...")
-            key_id, app_key = step05.run_step05(
-                page, key_name, human_delay, human_type
+            key_id, app_key = _run_step_with_recovery(
+                "STEP05_APP_KEYS", step05.run_step05,
+                "Create application key: click New Application Key, fill key name, click Create, copy key ID and application key",
+                page, key_name, human_delay, human_type,
+                max_retries=2
             )
 
             # Log keluar secara bersih selepas kunci aplikasi disimpan supaya sesi berikutnya bermula segar

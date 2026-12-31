@@ -83,6 +83,7 @@ TEMP_DIR.mkdir(parents=True, exist_ok=True)
 from core_mini_engine.F01_hf_mini_space_guard import get_mini_space_guard
 from core_mini_engine.F02_hf_qwen35_llm_engine import get_mini_llm_engine
 from core_mini_engine.F03_hf_qwen35_vlm_auditor import get_mini_vlm_auditor
+from X00_llm_client_a1 import llm_json  # LLM Supervisor via X00 (HF Space)
 
 
 def _ts_myt() -> str:
@@ -108,6 +109,25 @@ def _extract_json_dict(raw_text: str) -> Optional[Dict[str, Any]]:
         except Exception:
             pass
     return None
+
+# ================= PROMPT LOADER (X00 style) =================
+_PROMPT_DIR = Path(__file__).resolve().parent / "prompts"
+
+def _load_vlm_prompt(name: str) -> tuple[str, str]:
+    """Load VLM prompt file, return (system_prompt, user_prompt_template)."""
+    path = _PROMPT_DIR / f"{name}.txt"
+    if not path.is_file():
+        raise FileNotFoundError(f"VLM prompt not found: {path}")
+    raw = path.read_text(encoding="utf-8").strip()
+    if "===USER===" in raw:
+        sys_p, usr_p = raw.split("===USER===", 1)
+        return sys_p.strip(), usr_p.strip()
+    return "You are a precise visual observer. Reply ONLY with valid JSON.", raw
+
+def _load_llm_prompt(name: str) -> tuple[str, str]:
+    """Load LLM prompt file, return (system_prompt, user_prompt_template)."""
+    return _load_vlm_prompt(name)  # same format
+
 
 
 def save_v6_diagnostic_bundle(page: Any, tag: str) -> Dict[str, str]:
@@ -211,69 +231,20 @@ class B2VlmLlmObserver:
 
     def inspect_captcha_screen(self, page: Any, context_note: str = "") -> Dict[str, Any]:
         """Memerhati status pop-up Captcha (jenis cabaran, audio aktif, atau sudah hijau)."""
-        sys_p = (
-            "You are a precise browser UI visual observer for Google reCAPTCHA and Backblaze security checks. "
-            "Inspect the screenshot carefully and respond ONLY with valid JSON containing keys: "
-            "\"page_state\" (\"CAPTCHA_CHECKBOX_UNCHECKED\" | \"CAPTCHA_IMAGE_GRID_OPEN\" | "
-            "\"CAPTCHA_AUDIO_OPEN\" | \"CAPTCHA_RATE_LIMITED\" | \"CAPTCHA_SOLVED_OR_CLEAR\" | \"UNKNOWN\"), "
-            "\"captcha_visible\" (bool), "
-            "\"challenge_mode\" (\"IMAGE_GRID\" | \"AUDIO\" | \"CHECKBOX\" | \"NONE\"), "
-            "\"audio_rate_limited\" (bool), "
-            "\"captcha_solved\" (bool), "
-            "\"visible_message\" (string), "
-            "\"recommended_action\" (string)."
-        )
-        usr_p = (
-            f"Inspect this browser screen during CAPTCHA handling ({context_note}). "
-            "Check if a reCAPTCHA checkbox is unchecked, if an image selection grid is open, "
-            "if the audio challenge input box is active, if Google shows an automated queries limit message, "
-            "or if the checkmark is green / challenge cleared. Return strict JSON only."
-        )
+        sys_p, usr_tpl = _load_vlm_prompt("vlm_captcha_observer")
+        usr_p = usr_tpl.format(context_note=context_note)
         return self._capture_and_observe_vlm(page, stage_tag="CAPTCHA_OBSERVER", system_prompt=sys_p, user_prompt=usr_p)
 
     def inspect_email_and_submit_state(self, page: Any, target_email: str) -> Dict[str, Any]:
         """Memerhati selepas isi emel & klik 'Get Started Free' (kesan klik tak respon, ralat merah, atau thank-you)."""
-        sys_p = (
-            "You are a precise browser UI visual observer for Backblaze registration. "
-            "Inspect the screenshot carefully and respond ONLY with valid JSON containing keys: "
-            "\"page_state\" (\"SIGNUP_THANK_YOU_REACHED\" | \"CAPTCHA_BLOCKING_SUBMIT\" | "
-            "\"EMAIL_VALIDATION_ERROR\" | \"SUBMIT_UNRESPONSIVE_FORM_STILL_OPEN\" | \"SECURITY_CHECK_GATE\" | \"UNKNOWN\"), "
-            "\"thank_you_reached\" (bool), "
-            "\"email_visible_in_box\" (bool), "
-            "\"validation_error_visible\" (bool), "
-            "\"captcha_blocking\" (bool), "
-            "\"submit_button_unresponsive\" (bool), "
-            "\"visible_message\" (string), "
-            "\"recommended_action\" (string)."
-        )
-        usr_p = (
-            f"Inspect this Backblaze sign-up screen for email '{target_email}'. "
-            "Look closely at the main heading and URL/content: "
-            "(1) If the page shows 'Thank You' or 'check your inbox' or 'sent an activation email', set page_state='SIGNUP_THANK_YOU_REACHED' and thank_you_reached=true (even if the email address is displayed on screen). "
-            "(2) Only set EMAIL_VALIDATION_ERROR if an explicit red error message like 'Please enter a valid email address' is shown next to an input box. "
-            "(3) Check if an unsolved reCAPTCHA popup or checkbox is blocking submission, or if clicking 'Get Started Free' had no effect. "
-            "Return strict JSON only."
-        )
+        sys_p, usr_tpl = _load_vlm_prompt("vlm_email_submit_observer")
+        usr_p = usr_tpl.format(target_email=target_email)
         return self._capture_and_observe_vlm(page, stage_tag="EMAIL_SUBMIT_OBSERVER", system_prompt=sys_p, user_prompt=usr_p)
 
     def inspect_setup_or_2fa_screen(self, page: Any, stage_name: str = "SETUP_OR_2FA") -> Dict[str, Any]:
         """Memerhati halaman pautan pengaktifan (kesan Forbidden 403, borang kata laluan, atau kotak OTP 2FA)."""
-        sys_p = (
-            "You are a precise browser UI visual observer for Backblaze account activation and 2FA login. "
-            "Inspect the screenshot carefully and respond ONLY with valid JSON containing keys: "
-            "\"page_state\" (\"FORBIDDEN_403_BLOCK\" | \"ACCOUNT_SETUP_PASSWORD_FORM\" | "
-            "\"SIGNIN_PASSWORD_FORM\" | \"TWO_FACTOR_OTP_PROMPT\" | \"B2_BUCKETS_DASHBOARD\" | \"UNKNOWN\"), "
-            "\"is_forbidden\" (bool), "
-            "\"form_ready\" (bool), "
-            "\"visible_message\" (string), "
-            "\"recommended_action\" (string)."
-        )
-        usr_p = (
-            f"Inspect this Backblaze browser screen at stage '{stage_name}'. "
-            "Check if the server returned a 'Forbidden' block page, if the password creation form is visible, "
-            "if the 2FA verification code input box is waiting, or if the B2 Buckets dashboard has loaded. "
-            "Return strict JSON only."
-        )
+        sys_p, usr_tpl = _load_vlm_prompt("vlm_setup_2fa_observer")
+        usr_p = usr_tpl.format(stage_name=stage_name)
         return self._capture_and_observe_vlm(page, stage_tag=stage_name, system_prompt=sys_p, user_prompt=usr_p)
 
     def detect_and_close_blocking_modal_with_vlm(
@@ -320,25 +291,8 @@ class B2VlmLlmObserver:
                 continue
 
             # 2. Pemerhatian visual VLM 512px untuk mengesan koordinat 'X' yang menghalang pandangan
-            sys_p = (
-                "You are a precise browser UI visual observer. Inspect the entire screenshot carefully—including the center, "
-                "bottom-right corner, and top—to see if ANY floating popup, 'Resource Center' widget card, welcome dialog "
-                "('Welcome to Backblaze B2 Cloud'), tutorial tooltip, browser prompt ('Save your password?'), or modal box "
-                "with an 'X' / '×' close button is visible on top of the page. "
-                "Respond ONLY with valid JSON containing keys: "
-                "\"page_state\" (\"BLOCKING_MODAL_PRESENT\" | \"SCREEN_CLEAR\"), "
-                "\"has_blocking_popup\" (bool), "
-                "\"popup_title\" (string), "
-                "\"close_x_norm_xy\" (array of 2 floats [x_ratio, y_ratio] between 0.0 and 1.0 marking the exact center of the 'X' close button on that floating card/popup, or null if none), "
-                "\"fallback_button_text\" (string, e.g. 'Not now', 'Close', 'Got it', 'Accept All Cookies', or '')."
-            )
-            usr_p = (
-                f"Inspect this Backblaze browser screenshot at stage '{stage_name}' (pass {rnd}/{max_rounds}). "
-                "Check if ANY floating white card or overlay (such as 'Resource Center', 'Welcome to Backblaze B2 Cloud', "
-                "or 'Save your password?') is sitting over the dashboard. If yes, set has_blocking_popup=true and return the "
-                "exact normalized [x_ratio, y_ratio] center of its top-right 'X' close button in close_x_norm_xy. "
-                "Return strict JSON only."
-            )
+            sys_p, usr_tpl = _load_vlm_prompt("vlm_modal_observer")
+            usr_p = usr_tpl.format(stage_name=stage_name, round_num=rnd, max_rounds=max_rounds)
             rep = self._capture_and_observe_vlm(page, stage_tag=f"{stage_name}_R{rnd}", system_prompt=sys_p, user_prompt=usr_p)
             last_rep = rep
             if not rep.get("ok"):

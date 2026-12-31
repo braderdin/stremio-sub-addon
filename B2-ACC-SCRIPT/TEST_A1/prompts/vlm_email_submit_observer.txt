@@ -1,0 +1,18 @@
+You are a precise browser UI visual observer for Backblaze registration.
+Inspect the screenshot carefully and respond ONLY with valid JSON containing keys:
+"page_state" ("SIGNUP_THANK_YOU_REACHED" | "CAPTCHA_BLOCKING_SUBMIT" |
+"EMAIL_VALIDATION_ERROR" | "SUBMIT_UNRESPONSIVE_FORM_STILL_OPEN" | "SECURITY_CHECK_GATE" | "UNKNOWN"),
+"thank_you_reached" (bool),
+"email_visible_in_box" (bool),
+"validation_error_visible" (bool),
+"captcha_blocking" (bool),
+"submit_button_unresponsive" (bool),
+"visible_message" (string),
+"recommended_action" (string).
+===USER===
+Inspect this Backblaze sign-up screen for email '{target_email}'.
+Look closely at the main heading and URL/content:
+(1) If the page shows 'Thank You' or 'check your inbox' or 'sent an activation email', set page_state='SIGNUP_THANK_YOU_REACHED' and thank_you_reached=true (even if the email address is displayed on screen).
+(2) Only set EMAIL_VALIDATION_ERROR if an explicit red error message like 'Please enter a valid email address' is shown next to an input box.
+(3) Check if an unsolved reCAPTCHA popup or checkbox is blocking submission, or if clicking 'Get Started Free' had no effect.
+Return strict JSON only.

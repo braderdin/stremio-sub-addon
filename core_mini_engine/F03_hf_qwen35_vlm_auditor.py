@@ -45,7 +45,7 @@ VLM_API_ENDPOINT = "/vlm_chat"
 
 DEFAULT_N_CTX: int = 8192
 DEFAULT_MAX_TOKENS: int = 2500
-DEFAULT_IMAGE_DIM_PX: int = 384
+DEFAULT_IMAGE_DIM_PX: int = 512
 MAX_IMAGE_DIM_PX: int = 512
 
 _THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?(?:</think>|$)", flags=re.IGNORECASE)
@@ -86,14 +86,15 @@ def _prepare_vlm_image_b64(
         rgb = rgb.filter(ImageFilter.UnsharpMask(radius=1.0, percent=120, threshold=2))
         new_w, new_h = rgb.size
         buf = io.BytesIO()
-        rgb.save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
-        raw_jpg = buf.getvalue()
+        # PNG lossless (quality=100 equivalent) for maximum clarity
+        rgb.save(buf, format="PNG", compress_level=0, optimize=True)
+        raw_png = buf.getvalue()
 
     return {
-        "image_b64": base64.b64encode(raw_jpg).decode("ascii"),
+        "image_b64": base64.b64encode(raw_png).decode("ascii"),
         "orig_dimensions": f"{orig_w}x{orig_h}",
         "dimensions": f"{new_w}x{new_h}",
-        "compressed_kb": round(len(raw_jpg) / 1024.0, 2),
+        "compressed_kb": round(len(raw_png) / 1024.0, 2),
     }
 
 
@@ -137,7 +138,7 @@ class MiniQwen35VLMAuditor:
         image_source: Union[str, Path, bytes, Image.Image],
         image_index: int = 1,
         total_images: int = 1,
-        image_max_dim: int = DEFAULT_IMAGE_DIM_PX,
+        image_max_dim: int = DEFAULT_IMAGE_DIM_PX,  # now 512px
         topic_hint: str = "",
         custom_prompt: str = "",
         custom_system_prompt: str = "",

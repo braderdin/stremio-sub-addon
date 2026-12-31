@@ -2,6 +2,7 @@ import os
 import sys
 import time
 import json
+import asyncio
 import random
 import argparse
 import importlib
@@ -15,6 +16,7 @@ import speech_recognition
 
 # Enjin Pelayar Stealth Camoufox
 from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
+from X00_llm_client_a1 import llm_get_selector_sync
 
 # -------------------------------------------------------------
 # Penyelarasan Jalur Direktori (sys.path)
@@ -220,6 +222,167 @@ def _verify_captcha_cleared_with_vlm(page, target_mode: str, attempt: int) -> bo
         print(f"[*] Info semakan VLM Captcha: {v_exc}")
 
     return bool(token and not dom_popup_open)
+
+# ================= LLM AUDIO CAPTCHA PLANNER =================
+async def _capture_axtree_for_captcha(page, max_nodes: int = 150) -> dict:
+    """Capture AXTree for CAPTCHA context."""
+    try:
+        root = await page.query_selector("body")
+        if not root:
+            return {}
+        ax_tree = await page.accessibility.snapshot(root=root, interesting_only=True)
+        return _truncate_axtree_captcha(ax_tree, max_nodes)
+    except Exception:
+        return {}
+
+def _truncate_axtree_captcha(node: dict, max_nodes: int, count: int = 0) -> dict:
+    if count >= max_nodes:
+        return {"role": "truncated", "name": f"... ({max_nodes} node limit)"}
+    count += 1
+    if not isinstance(node, dict):
+        return node
+    keep_keys = {"role", "name", "value", "description", "checked", "disabled", "editable", "required", "selected", "level", "children"}
+    filtered = {k: v for k, v in node.items() if k in keep_keys}
+    if "children" in filtered and isinstance(filtered["children"], list):
+        new_children = []
+        for child in filtered["children"]:
+            if count >= max_nodes:
+                break
+            new_children.append(_truncate_axtree_captcha(child, max_nodes, count))
+            count += 1
+        filtered["children"] = new_children
+    return filtered
+
+def _llm_captcha_decide_next_step(page, vlm_report: dict, target_mode: str, attempt: int) -> dict:
+    """Call LLM to decide next CAPTCHA action based on VLM + AXTree."""
+    import json
+    try:
+        # Capture AXTree
+        try:
+            loop = asyncio.get_event_loop()
+        except RuntimeError:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+        ax_tree = loop.run_until_complete(_capture_axtree_for_captcha(page))
+        
+        if not ax_tree:
+            return {"action": "wait", "reason": "AXTree capture failed"}
+        
+        current_url = page.url or "unknown"
+        ax_tree_json = json.dumps(ax_tree, ensure_ascii=False)
+        vlm_report_json = json.dumps(vlm_report, ensure_ascii=False)
+        
+        # Call LLM agent mode with decide_next_step prompt
+        from X00_llm_client_a1 import llm_agent
+        result, _ = llm_agent("decide_next_step",
+            goal=f"Solve reCAPTCHA audio challenge for {target_mode}",
+            current_url=current_url,
+            ax_tree_json=ax_tree_json,
+            history=json.dumps({
+                "vlm_report": vlm_report,
+                "target_mode": target_mode,
+                "attempt": attempt
+            }, ensure_ascii=False),
+        )
+        return result
+    except Exception as e:
+        return {"action": "wait", "reason": f"LLM error: {e}"}
+
+def _execute_captcha_action(page, action_dict: dict, bframe=None) -> bool:
+    """Execute CAPTCHA action suggested by LLM."""
+    action = action_dict.get("action", "wait")
+    selector = action_dict.get("selector")
+    value = action_dict.get("value")
+    reason = action_dict.get("reason", "")
+    
+    print(f"[🤖 LLM CAPTCHA] Action: {action} | Selector: {selector} | Reason: {reason}")
+    
+    try:
+        target_frame = bframe if bframe else page
+        if action == "click" and selector:
+            loc = target_frame.locator(selector).first
+            if loc.is_visible(timeout=3000):
+                loc.click(force=True)
+                return True
+        elif action == "fill" and selector and value:
+            loc = target_frame.locator(selector).first
+            if loc.is_visible(timeout=3000):
+                loc.fill(value)
+                return True
+        elif action == "wait":
+            import time
+            time.sleep(2.0)
+            return True
+        elif action == "download_audio" and selector:
+            # Special action: download audio from selector (href)
+            loc = target_frame.locator(selector).first
+            if loc.is_visible(timeout=3000):
+                href = loc.get_attribute("href")
+                if href:
+                    action_dict["audio_url"] = href
+                    return True
+        elif action == "transcribe_and_submit" and value:
+            # Special: value contains transcribed text
+            resp_input = target_frame.locator("#audio-response").first
+            if resp_input.is_visible(timeout=3000):
+                resp_input.fill(value)
+                human_delay(0.8, 1.8)
+                target_frame.locator("#recaptcha-verify-button").first.click(force=True)
+                human_delay(1.5, 2.5)
+                return True
+        elif action == "done":
+            return True
+    except Exception as e:
+        print(f"[!] LLM CAPTCHA action failed: {e}")
+    return False
+
+def solve_captcha_with_llm(page, target_mode: str = "signup", max_attempts: int = 4) -> bool:
+    """
+    LLM-driven Audio CAPTCHA Solver.
+    Uses VLM (X09) for visual state + LLM (X00) for action planning.
+    """
+    print(f"[*] [LLM CAPTCHA] Menangani cabaran mod: {target_mode.upper()}...")
+    
+    for attempt in range(1, max_attempts + 1):
+        print(f"[*] Percubaan penyelesaian LLM #{attempt}/{max_attempts}...")
+        
+        # 1. Get VLM visual report
+        observer = b2_advisor.get_b2_observer()
+        vlm_report = {"ok": False, "data": {}}
+        if observer.enabled:
+            vlm_report = observer.inspect_captcha_screen(
+                page,
+                context_note=f"mode={target_mode}, attempt={attempt}"
+            )
+        
+        # 2. Ask LLM for next action
+        decision = _llm_captcha_decide_next_step(page, vlm_report, target_mode, attempt)
+        action = decision.get("action", "wait")
+        
+        # 3. Execute action
+        if action != "done":
+            # Find bframe for CAPTCHA actions
+            bframe = None
+            for frame in page.frames:
+                f_url = frame.url.lower()
+                if "recaptcha" in f_url and "bframe" in f_url:
+                    bframe = frame
+                    break
+            
+            _execute_captcha_action(page, decision, bframe)
+            human_delay(2.0, 4.0)
+        else:
+            print("[🤖] LLM menasihatkan CAPTCHA selesai.")
+            break
+        
+        # 4. Verify with VLM
+        if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
+            print(f"[✓] [LLM CAPTCHA] Berjaya disahkan selesai pada cubaan #{attempt}")
+            return True
+    
+    return False
+
+
 
 
 def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 4) -> bool:
@@ -487,31 +650,56 @@ def run_step01_chromium(target_email: str) -> bool:
             # -------------------------------------------------------------
             email_locator = None
             target_frame = page
-            selectors = [
-                'input[type="email"]',
-                'input[name="email"]',
-                'input[id*="email" i]',
-                'input[placeholder*="email" i]'
-            ]
 
-            print("[*] Mengesan kotak medan emel...")
-            start_search = time.time()
-            while time.time() - start_search < 35:
-                for frame in page.frames:
-                    for sel in selectors:
-                        try:
-                            loc = frame.locator(sel).first
-                            if loc.is_visible():
-                                email_locator = loc
-                                target_frame = frame
-                                break
-                        except Exception:
-                            continue
+            # Try LLM-assisted selector first (resilient)
+            print("[*] [LLM] Minta selector resilient untuk kotak emel...")
+            llm_selector, confidence, reasoning = llm_get_selector_sync(
+                page,
+                objective="Find the email input field on Backblaze sign-up form",
+                context="Backblaze cloud storage sign-up page, need to locate email input field",
+                max_nodes=150,
+            )
+            if llm_selector and confidence > 0.5:
+                try:
+                    # Try in all frames
+                    for frame in page.frames:
+                        loc = frame.locator(llm_selector).first
+                        if loc.is_visible(timeout=2000):
+                            email_locator = loc
+                            target_frame = frame
+                            print(f"[✓] [LLM] Email field found via selector: {llm_selector} (confidence: {confidence:.2f})")
+                            break
+                    if email_locator:
+                        pass  # success
+                except Exception as e:
+                    print(f"[!] [LLM] Selector failed, falling back: {e}")
+
+            # Fallback: original hardcoded selectors
+            if not email_locator:
+                print("[*] [FALLBACK] Mengesan kotak medan emel dengan selector asal...")
+                selectors = [
+                    'input[type="email"]',
+                    'input[name="email"]',
+                    'input[id*="email" i]',
+                    'input[placeholder*="email" i]'
+                ]
+                start_search = time.time()
+                while time.time() - start_search < 35:
+                    for frame in page.frames:
+                        for sel in selectors:
+                            try:
+                                loc = frame.locator(sel).first
+                                if loc.is_visible():
+                                    email_locator = loc
+                                    target_frame = frame
+                                    break
+                            except Exception:
+                                continue
+                        if email_locator:
+                            break
                     if email_locator:
                         break
-                if email_locator:
-                    break
-                page.wait_for_timeout(2000)
+                    page.wait_for_timeout(2000)
 
             if not email_locator:
                 raise TimeoutError("Kotak medan emel tidak ditemui pada borang pendaftaran.")
@@ -536,9 +724,32 @@ def run_step01_chromium(target_email: str) -> bool:
             # -------------------------------------------------------------
             # [LAPISAN 4: SERAHAN & GELUNG PEMANTAU SEHINGGA THANK-YOU]
             # -------------------------------------------------------------
-            submit_btn = target_frame.locator('button:has-text("Get Started Free"), input[value="Get Started Free"], button#form-submit').first
-            if not submit_btn.is_visible():
-                submit_btn = page.locator('button:has-text("Get Started Free"), input[value="Get Started Free"]').first
+            # Try LLM-assisted selector for submit button
+            submit_btn = None
+            print("[*] [LLM] Minta selector resilient untuk butang 'Get Started Free'...")
+            llm_selector, confidence, reasoning = llm_get_selector_sync(
+                page,
+                objective="Find the submit button 'Get Started Free' on Backblaze sign-up form",
+                context="Backblaze sign-up form, email filled, need to click submit button",
+                max_nodes=150,
+            )
+            if llm_selector and confidence > 0.5:
+                try:
+                    for frame in page.frames:
+                        loc = frame.locator(llm_selector).first
+                        if loc.is_visible(timeout=2000):
+                            submit_btn = loc
+                            target_frame = frame
+                            print(f"[✓] [LLM] Submit button found via selector: {llm_selector} (confidence: {confidence:.2f})")
+                            break
+                except Exception as e:
+                    print(f"[!] [LLM] Submit selector failed: {e}")
+
+            # Fallback: original hardcoded selectors
+            if not submit_btn:
+                submit_btn = target_frame.locator('button:has-text("Get Started Free"), input[value="Get Started Free"], button#form-submit').first
+                if not submit_btn.is_visible():
+                    submit_btn = page.locator('button:has-text("Get Started Free"), input[value="Get Started Free"]').first
 
             print("[*] Menekan butang 'Get Started Free'...")
             submit_btn.click()

@@ -6,6 +6,7 @@ import random
 import argparse
 import importlib
 from pathlib import Path
+from X00_llm_client_a1 import llm_get_selector_sync
 
 CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_A1
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
@@ -72,6 +73,36 @@ def _human_bezier_click(page, locator) -> bool:
         return False
 
 
+
+def _llm_selector(page, objective: str, context: str, fallback_selectors: list, element_name: str):
+    """Get selector via LLM, fallback to hardcoded list. Always returns a Locator."""
+    print(f"[*] [LLM] Minta selector untuk {element_name}...")
+    llm_selector, confidence, reasoning = llm_get_selector_sync(
+        page, objective=objective, context=context, max_nodes=150
+    )
+    if llm_selector and confidence > 0.5:
+        for frame in page.frames:
+            try:
+                loc = frame.locator(llm_selector).first
+                if loc.is_visible(timeout=2000):
+                    print(f"[✓] [LLM] {element_name}: {llm_selector} (conf: {confidence:.2f})")
+                    return loc, frame
+            except Exception:
+                continue
+        print(f"[!] [LLM] {element_name} selector not visible, fallback...")
+    # Fallback
+    for sel in fallback_selectors:
+        for frame in page.frames:
+            try:
+                loc = frame.locator(sel).first
+                if loc.is_visible(timeout=1000):
+                    return loc, frame
+            except Exception:
+                continue
+    # Return a sentinel locator that will fail gracefully (never visible)
+    return page.locator("__llm_selector_not_found__"), page
+
+
 def _solve_login_captcha_if_any(page, observer, resolve_turnstile, stage_tag: str) -> None:
     """Menyelesaikan Turnstile atau popup reCAPTCHA audio semasa log masuk sebelum 2FA."""
     try:
@@ -134,8 +165,14 @@ def run_step03(page, target_email: str, b2_password: str, email_handler, human_d
     resolve_turnstile(page)
 
     # 1. Pastikan medan emel diisi dengan tepat
-    email_field = page.locator('#email-field:visible, input[name="email-field"]:visible, input[type="email"]:visible').first
-    if email_field.is_visible(timeout=8000):
+    email_field, _ = _llm_selector(
+        page,
+        objective="Find the email input field on Backblaze sign-in page",
+        context="Backblaze user_signin.htm, need email field",
+        fallback_selectors=['#email-field:visible', 'input[name="email-field"]:visible', 'input[type="email"]:visible'],
+        element_name="email field"
+    )
+    if email_field and email_field.is_visible(timeout=8000):
         val = (email_field.input_value() or "").strip()
         if not val or target_email.lower() not in val.lower():
             email_field.fill("")
@@ -156,8 +193,20 @@ def run_step03(page, target_email: str, b2_password: str, email_handler, human_d
         return False
 
     # 2. Klik Butang 'Next' dengan pengesahan peralihan pantas ke kotak kata laluan
-    pass_field = page.locator('input[type="password"]:not(.hidden-password-field):visible, input#password-field:visible, input[name*="password" i]:visible').first
-    next_btn = page.locator('button:visible:has-text("Next"), #submit-button:visible, input[type="submit"]:visible').first
+    pass_field, _ = _llm_selector(
+        page,
+        objective="Find the password input field on Backblaze sign-in page",
+        context="Backblaze sign-in, after email, need password field",
+        fallback_selectors=['input[type="password"]:not(.hidden-password-field):visible', 'input#password-field:visible', 'input[name*="password" i]:visible'],
+        element_name="password field"
+    )
+    next_btn, _ = _llm_selector(
+        page,
+        objective="Find the Next button on Backblaze sign-in page",
+        context="Backblaze sign-in, email filled, need to click Next",
+        fallback_selectors=['button:visible:has-text("Next")', '#submit-button:visible', 'input[type="submit"]:visible'],
+        element_name="Next button"
+    )
 
     if not pass_field.is_visible(timeout=400) and next_btn.is_visible(timeout=4000):
         print("[*] Mengklik butang 'Next'...")
@@ -186,10 +235,22 @@ def run_step03(page, target_email: str, b2_password: str, email_handler, human_d
     _smart_pause(0.35, 0.75)
 
     # 4. Klik Log Masuk (Sign In) & kesan kotak 2FA atau papan pemuka segera
-    signin_btn = page.locator('button:visible:has-text("Sign in"), button:visible:has-text("Sign In"), #submit-button:visible').first
+    signin_btn, _ = _llm_selector(
+        page,
+        objective="Find the Sign In button on Backblaze sign-in page",
+        context="Backblaze sign-in, password filled, need to click Sign In",
+        fallback_selectors=['button:visible:has-text("Sign in")', 'button:visible:has-text("Sign In")', '#submit-button:visible'],
+        element_name="Sign In button"
+    )
     print("[*] Mengklik butang 'Sign In'...")
     _human_bezier_click(page, signin_btn)
-    code_probe = page.locator('input[name="code"]:visible, input[id*="code" i]:visible, input[autocomplete="one-time-code"]:visible').first
+    code_probe, _ = _llm_selector(
+        page,
+        objective="Find the 2FA verification code input field",
+        context="Backblaze 2FA screen, need OTP input field",
+        fallback_selectors=['input[name="code"]:visible', 'input[id*="code" i]:visible', 'input[autocomplete="one-time-code"]:visible'],
+        element_name="2FA code field (probe)"
+    )
     _wait_dom_ready_poll(
         lambda: code_probe.is_visible(timeout=150) or ("b2_buckets.htm" in str(page.url or "").lower()),
         max_wait_s=6.5,
@@ -197,7 +258,13 @@ def run_step03(page, target_email: str, b2_password: str, email_handler, human_d
 
     # 5. Tunggu Kotak Input Kod 2FA Muncul di Skrin SEBELUM Meminta OTP dari Gmail
     print("[*] Menunggu kotak input kod 2FA muncul di skrin...")
-    code_field = page.locator('input[name="code"]:visible, input[id*="code" i]:visible, input[autocomplete="one-time-code"]:visible').first
+    code_field, _ = _llm_selector(
+        page,
+        objective="Find the 2FA verification code input field",
+        context="Backblaze 2FA screen, need OTP input field",
+        fallback_selectors=['input[name="code"]:visible', 'input[id*="code" i]:visible', 'input[autocomplete="one-time-code"]:visible'],
+        element_name="2FA code field"
+    )
     try:
         code_field.wait_for(state="visible", timeout=15000)
     except Exception:
@@ -217,13 +284,25 @@ def run_step03(page, target_email: str, b2_password: str, email_handler, human_d
     _smart_pause(0.8, 1.8)
 
     try:
-        trust_chk = page.locator('input[type="checkbox"]:visible, .toggle:visible').first
+        trust_chk, _ = _llm_selector(
+            page,
+            objective="Find the 'Trust this device' or 'Remember me' checkbox",
+            context="Backblaze 2FA screen, after code entry, optional trust checkbox",
+            fallback_selectors=['input[type="checkbox"]:visible', '.toggle:visible'],
+            element_name="trust checkbox"
+        )
         if trust_chk.is_visible(timeout=1500):
             trust_chk.check(force=True)
     except Exception:
         pass
 
-    enter_code_btn = page.locator('button:visible:has-text("Enter Code"), input[value="Enter Code"]:visible').first
+    enter_code_btn, _ = _llm_selector(
+        page,
+        objective="Find the Enter Code / Submit button for 2FA",
+        context="Backblaze 2FA screen, code entered, need to submit",
+        fallback_selectors=['button:visible:has-text("Enter Code")', 'input[value="Enter Code"]:visible'],
+        element_name="Enter Code button"
+    )
     _human_bezier_click(page, enter_code_btn)
 
     # 7. Tunggu sehingga tiba di papan pemuka bucket
