@@ -10,18 +10,8 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-# Kebergantungan Pengecaman Audio Asal V2
-import pydub
-import speech_recognition
-
-# Enjin Pelayar Stealth Camoufox
-from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
-from X00_llm_client_a1 import llm_get_selector_sync
-from X00_llm_client_a1 import llm_agent
-import asyncio
-
 # -------------------------------------------------------------
-# Penyelarasan Jalur Direktori (sys.path)
+# Penyelarasan Laluan Direktori (sys.path)
 # -------------------------------------------------------------
 CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_A1
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
@@ -32,16 +22,232 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-# Pengurus Sesi Redis, VLM Advisor & Bahasa en-US (V6)
+# Kebergantungan Pengecaman Audio Asal V2
+import pydub
+import speech_recognition
+
+# Enjin Pelayar Stealth Camoufox
+from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
+from X00_llm_client_a1 import llm_get_selector_sync
+from X00_llm_client_a1 import llm_agent
+from X00_llm_client_a1 import capture_axtree
+
+# Import Redis Session Manager (A1 version)
 b2_session = importlib.import_module("X08_redis_session_a1")
-b2_advisor = importlib.import_module("X09_vlm_llm_advisor_a1")
-camoufox_seed = importlib.import_module("X12_camoufox_cookie_seed_a1")
 FORCED_BROWSER_LOCALE = b2_session.FORCED_BROWSER_LOCALE
 
+# Import VLM/LLM Advisor (A1 version)
+b2_advisor = importlib.import_module("X09_vlm_llm_advisor_a1")
 
-# -------------------------------------------------------------
-# Ritme Manusiawi & Pengendalian Input Emel Presisi
-# -------------------------------------------------------------
+# Import Camoufox cookie seed (A1 version)
+camoufox_seed = importlib.import_module("X12_camoufox_cookie_seed_a1")
+
+
+
+def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 4) -> bool:
+    """
+    V7 CAPTCHA Solver dengan LLM DOM Fallback:
+    - Gunakan V7 legacy solver (audio STT + VLM verify) sebagai utama (proven working)
+    - Jika gagal, fallback ke LLM DOM planner (smart AXTree + VLM + LLM planning)
+    """
+    print(f"[*] [V7 CAPTCHA] Menangani cabaran mod: {target_mode.upper()}...")
+
+    # Try V7 legacy solver first (proven working from TEST_V7)
+    try:
+        result = _solve_captcha_v7_legacy(page, target_mode, max_attempts)
+        if result:
+            return True
+        print("[!] V7 legacy solver returned False, trying LLM DOM fallback...")
+    except Exception as e:
+        print(f"[!] V7 solver failed with exception, trying LLM fallback: {e}")
+
+    # Fallback to LLM DOM planner (smart mechanism)
+    try:
+        return solve_captcha_with_llm_dom(page, target_mode, max_attempts)
+    except Exception as e:
+        print(f"[!] LLM DOM fallback also failed: {e}")
+        return False
+
+
+def _solve_captcha_v7_legacy(page, target_mode: str = "signup", max_attempts: int = 4) -> bool:
+    """
+    V7 Legacy CAPTCHA Solver (proven working from TEST_V7):
+    Audio STT + VLM verification + smart delays
+    """
+    print(f"[*] [V7 CAPTCHA] Menangani cabaran mod: {target_mode.upper()}...")
+
+    for attempt in range(1, max_attempts + 1):
+        print(f"[*] Percubaan penyelesaian #{attempt}/{max_attempts}...")
+
+        # 1. Kenal pasti anchor frame yang sepadan
+        anchor_frame = None
+        for frame in page.frames:
+            f_url = frame.url.lower()
+            if "recaptcha" in f_url and "anchor" in f_url and "size=invisible" not in f_url:
+                if target_mode == "signup" and "sa=signup" in f_url:
+                    anchor_frame = frame
+                    break
+                elif target_mode == "gate" and ("sa=login" in f_url or "sa=signup" not in f_url):
+                    anchor_frame = frame
+                    break
+
+        if not anchor_frame:
+            for frame in page.frames:
+                f_url = frame.url.lower()
+                if "recaptcha" in f_url and "anchor" in f_url and "size=invisible" not in f_url:
+                    anchor_frame = frame
+                    break
+
+        # 2. Klik kotak semakan anchor hanya jika pop-up cabaran belum terbuka
+        if anchor_frame and not _is_captcha_popup_visible_dom(page):
+            try:
+                chk = anchor_frame.locator("#recaptcha-anchor, .recaptcha-checkbox").first
+                if chk.is_visible(timeout=2500):
+                    if chk.get_attribute("aria-checked") != "true":
+                        print(f"[*] Mengklik kotak semak Captcha ({target_mode})...")
+                        chk.click(force=True)
+                        human_delay(1.8, 3.0)
+
+                    if chk.get_attribute("aria-checked") == "true":
+                        print(f"[✓] Kotak semak {target_mode} disahkan hijau!")
+                        token = get_recaptcha_token(page)
+                        apply_recaptcha_token_to_page(page, token)
+                        return True
+            except Exception:
+                pass
+
+        token = get_recaptcha_token(page)
+        if token and not _is_captcha_popup_visible_dom(page):
+            apply_recaptcha_token_to_page(page, token)
+            return True
+
+        # 3. Cari bframe cabaran (ikon fon kepala / gambar)
+        bframe = None
+        for _ in range(6):
+            for frame in page.frames:
+                f_url = frame.url.lower()
+                if "recaptcha" in f_url and "bframe" in f_url:
+                    bframe = frame
+                    break
+            if bframe:
+                break
+            page.wait_for_timeout(1500)
+
+        if not bframe:
+            if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
+                return True
+            continue
+
+        # 4. Mekanisme Pintar: Simulasi klik 1-4 gambar dahulu sebelum ikon telinga
+        try:
+            resp_input = bframe.locator("#audio-response").first
+            audio_already_open = False
+            try:
+                audio_already_open = resp_input.is_visible(timeout=800)
+            except Exception:
+                audio_already_open = False
+
+            if not audio_already_open:
+                tiles = bframe.locator("td.rc-imageselect-tile")
+                tile_count = tiles.count()
+                if tile_count > 0:
+                    human_delay(1.5, 2.5)
+                    pick_n = min(tile_count, random.randint(1, 4))
+                    chosen_tiles = random.sample(range(tile_count), pick_n)
+                    print(f"[*] Pop-up gambar dikesan — buat-buat klik {pick_n} petak gambar (tanpa Verify)...")
+                    for t_idx in chosen_tiles:
+                        try:
+                            t_loc = tiles.nth(t_idx)
+                            if t_loc.is_visible(timeout=1000):
+                                t_loc.click(force=True)
+                                time.sleep(random.uniform(0.35, 0.85))
+                        except Exception:
+                            continue
+
+                print("[*] Menunggu 1-3 saat sebelum klik ikon telinga (audio)...")
+                human_delay(1.0, 3.0)
+
+                audio_btn = bframe.locator("#recaptcha-audio-button").first
+                if audio_btn.is_visible(timeout=5000):
+                    print("[*] Menekan butang audio reCAPTCHA (ikon fon kepala)...")
+                    audio_btn.click(force=True)
+                    human_delay(1.0, 3.0)
+
+            dos_err = bframe.locator(".rc-doscaptcha-header, .rc-audiochallenge-error-message").first
+            if dos_err.is_visible(timeout=1500):
+                print("[!] Google mengehadkan audio ('automated queries'). Bertenang seketika...")
+                human_delay(5.0, 8.0)
+                reload_btn = bframe.locator("#recaptcha-reload-button").first
+                if reload_btn.is_visible(timeout=2000):
+                    reload_btn.click(force=True)
+                    human_delay(1.5, 3.0)
+                continue
+
+            # 5. Tunggu 1-3 saat sebelum muat turun audio MP3
+            print("[*] Menunggu 1-3 saat sebelum memuat turun audio...")
+            human_delay(1.0, 3.0)
+
+            audio_url = None
+            audio_el = bframe.locator(".rc-audiochallenge-tdownload-link, a[href*='payload/audio.mp3'], a[href*='audio']").first
+            if audio_el.is_visible(timeout=4000):
+                audio_url = audio_el.get_attribute("href")
+            else:
+                audio_src = bframe.locator("audio#player, #audio-source").first
+                if audio_src.count() > 0:
+                    audio_url = audio_src.get_attribute("src")
+
+            if audio_url:
+                print("[+] Memuat turun audio MP3 dan menukar ke format WAV...")
+                temp_dir = tempfile.gettempdir()
+                mp3_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.mp3")
+                wav_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.wav")
+
+                try:
+                    req = urllib.request.Request(
+                        audio_url,
+                        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+                    )
+                    with urllib.request.urlopen(req) as resp, open(mp3_file, "wb") as f_out:
+                        f_out.write(resp.read())
+
+                    sound = pydub.AudioSegment.from_mp3(mp3_file)
+                    sound.export(wav_file, format="wav")
+
+                    recognizer = speech_recognition.Recognizer()
+                    with speech_recognition.AudioFile(wav_file) as src:
+                        audio_data = recognizer.record(src)
+                        transcribed_text = recognizer.recognize_google(audio_data)  # type: ignore[attr-defined]
+
+                    print(f"[✓] Teks audio berjaya dikesan: '{transcribed_text}'")
+
+                    # 6. Tunggu 1-3 saat lagi sebelum menaip & Verify
+                    print("[*] Menunggu 1-3 saat sebelum menaip jawapan audio...")
+                    human_delay(1.0, 3.0)
+
+                    resp_input = bframe.locator("#audio-response").first
+                    if resp_input.is_visible(timeout=3000):
+                        resp_input.fill(transcribed_text)
+                        human_delay(0.8, 1.8)
+                        bframe.locator("#recaptcha-verify-button").first.click(force=True)
+                        human_delay(1.5, 2.5)
+
+                        # 7. Terus snapshot & teliti guna VLM: jika sudah hilang, berhenti serta-merta
+                        if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
+                            return True
+                finally:
+                    if os.path.exists(mp3_file):
+                        os.remove(mp3_file)
+                    if os.path.exists(wav_file):
+                        os.remove(wav_file)
+        except Exception as ae:
+            print(f"[*] Info percubaan audio: {ae}")
+
+        # Semakan VLM akhir pusingan sebelum memulakan percubaan seterusnya
+        if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
+            return True
+
+    return False
+
 def human_delay(min_s: float = 1.5, max_s: float = 4.5):
     time.sleep(random.uniform(min_s, max_s))
 
@@ -226,93 +432,110 @@ def _verify_captcha_cleared_with_vlm(page, target_mode: str, attempt: int) -> bo
     return bool(token and not dom_popup_open)
 
 # ================= LLM AUDIO CAPTCHA PLANNER =================
-def _capture_axtree_for_captcha(page, max_nodes: int = 150) -> dict:
-    """Capture AXTree for CAPTCHA context. SYNCHRONOUS."""
-    try:
-        root = page.query_selector("body")
-        if not root:
-            return {}
-        ax_tree = page.accessibility.snapshot(root=root, interesting_only=True)
-        return _truncate_axtree_captcha(ax_tree, max_nodes)
-    except Exception:
-        return {}
 
-def _truncate_axtree_captcha(node: dict, max_nodes: int, count: int = 0) -> dict:
-    if count >= max_nodes:
-        return {"role": "truncated", "name": f"... ({max_nodes} node limit)"}
-    count += 1
-    if not isinstance(node, dict):
-        return node
-    keep_keys = {"role", "name", "value", "description", "checked", "disabled", "editable", "required", "selected", "level", "children"}
-    filtered = {k: v for k, v in node.items() if k in keep_keys}
-    if "children" in filtered and isinstance(filtered["children"], list):
-        new_children = []
-        for child in filtered["children"]:
-            if count >= max_nodes:
-                break
-            new_children.append(_truncate_axtree_captcha(child, max_nodes, count))
-            count += 1
-        filtered["children"] = new_children
-    return filtered
+# ================= SMART LLM DOM CAPTCHA FALLBACK =================
+def solve_captcha_with_llm_dom(page, target_mode: str = "signup", max_attempts: int = 4) -> bool:
+    """
+    Smart LLM DOM-based CAPTCHA Solver (Fallback).
+    Uses VLM visual report + AXTree + LLM planner to decide actions.
+    """
+    print(f"[*] [LLM DOM CAPTCHA] Menangani cabaran mod: {target_mode.upper()} (fallback)...")
 
-def _llm_captcha_decide_next_step(page, vlm_report: dict, target_mode: str, attempt: int) -> dict:
-    """Call LLM to decide next CAPTCHA action based on VLM + AXTree."""
-    import json
-    try:
-        # Capture AXTree
-        ax_tree = _capture_axtree_for_captcha(page)
-        
+    for attempt in range(1, max_attempts + 1):
+        print(f"[*] Percubaan penyelesaian LLM DOM #{attempt}/{max_attempts}...")
+
+        # 1. Get VLM visual report
+        observer = b2_advisor.get_b2_observer()
+        vlm_report = {"ok": False, "data": {}}
+        if observer.enabled:
+            vlm_report = observer.inspect_captcha_screen(
+                page,
+                context_note=f"mode={target_mode}, attempt={attempt}, fallback=llm_dom"
+            )
+
+        # 2. Capture AXTree for DOM context
+        ax_tree = capture_axtree(page, max_nodes=150)
         if not ax_tree:
-            return {"action": "wait", "reason": "AXTree capture failed"}
-        
-        current_url = page.url or "unknown"
-        ax_tree_json = json.dumps(ax_tree, ensure_ascii=False)
-        vlm_report_json = json.dumps(vlm_report, ensure_ascii=False)
-        
-        # Call LLM agent mode with decide_next_step prompt
-        from X00_llm_client_a1 import llm_agent
-        result, _ = llm_agent("decide_next_step",
-            goal=f"Solve reCAPTCHA audio challenge for {target_mode}",
-            current_url=current_url,
-            ax_tree_json=ax_tree_json,
-            history=json.dumps({
-                "vlm_report": vlm_report,
-                "target_mode": target_mode,
-                "attempt": attempt
-            }, ensure_ascii=False),
-        )
-        return result
-    except Exception as e:
-        return {"action": "wait", "reason": f"LLM error: {e}"}
+            print("[!] AXTree capture failed, waiting...")
+            human_delay(2.0, 4.0)
+            continue
 
-def _execute_captcha_action(page, action_dict: dict, bframe=None) -> bool:
-    """Execute CAPTCHA action suggested by LLM."""
-    action = action_dict.get("action", "wait")
-    selector = action_dict.get("selector")
-    value = action_dict.get("value")
-    reason = action_dict.get("reason", "")
-    
-    print(f"[🤖 LLM CAPTCHA] Action: {action} | Selector: {selector} | Reason: {reason}")
-    
+        # 3. Ask LLM for next action using captcha_planner prompt
+        try:
+            import json
+            ax_tree_json = json.dumps(ax_tree, ensure_ascii=False)
+            vlm_report_json = json.dumps(vlm_report, ensure_ascii=False)
+
+            result, _ = llm_agent("captcha_planner",
+                target_mode=target_mode,
+                attempt=attempt,
+                max_attempts=max_attempts,
+                vlm_report_json=vlm_report_json,
+                ax_tree_json=ax_tree_json,
+            )
+
+            action = result.get("action", "wait")
+            selector = result.get("selector")
+            value = result.get("value")
+            reason = result.get("reason", "")
+            confidence = result.get("confidence", 0.0)
+
+            print(f"[🤖 LLM DOM] Action: {action} | Selector: {selector} | Confidence: {confidence:.2f} | Reason: {reason}")
+
+            # 4. Execute action
+            if action == "done":
+                print("[🤖 LLM DOM] LLM menasihatkan CAPTCHA selesai.")
+                break
+
+            success = _execute_llm_dom_action(page, action, selector, value, target_mode)
+            if not success:
+                print(f"[!] LLM DOM action '{action}' failed, retrying...")
+                human_delay(2.0, 4.0)
+                continue
+
+            human_delay(2.0, 4.0)
+
+            # 5. Verify with VLM
+            if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
+                print(f"[✓] [LLM DOM CAPTCHA] Berjaya disahkan selesai pada cubaan #{attempt}")
+                return True
+
+        except Exception as e:
+            print(f"[!] LLM DOM planner error: {e}")
+            human_delay(2.0, 4.0)
+
+    return False
+
+
+def _execute_llm_dom_action(page, action: str, selector: str, value: str, target_mode: str) -> bool:
+    """Execute CAPTCHA action suggested by LLM DOM planner."""
     try:
-        target_frame = bframe if bframe else page
+        # Find bframe for CAPTCHA actions
+        bframe = None
+        for frame in page.frames:
+            f_url = frame.url.lower()
+            if "recaptcha" in f_url and "bframe" in f_url:
+                bframe = frame
+                break
         
+        target_frame = bframe if bframe else page
+
         if action == "click_checkbox" and selector:
             loc = target_frame.locator(selector).first
             if loc.is_visible(timeout=3000):
-                loc.click(force=True)
-                human_delay(1.8, 3.0)
+                if loc.get_attribute("aria-checked") != "true":
+                    loc.click(force=True)
+                    human_delay(1.8, 3.0)
                 return True
-                
+
         elif action == "click_audio_button" and selector:
             loc = target_frame.locator(selector).first
             if loc.is_visible(timeout=5000):
                 loc.click(force=True)
                 human_delay(1.0, 3.0)
                 return True
-                
+
         elif action == "click_image_tile" and selector:
-            # Click 1-3 random tiles
             tiles = target_frame.locator(selector)
             tile_count = tiles.count()
             if tile_count > 0:
@@ -326,7 +549,7 @@ def _execute_captcha_action(page, action_dict: dict, bframe=None) -> bool:
                         continue
                 human_delay(1.0, 3.0)
                 return True
-                
+
         elif action == "download_audio" and selector:
             loc = target_frame.locator(selector).first
             if loc.is_visible(timeout=4000):
@@ -351,15 +574,13 @@ def _execute_captcha_action(page, action_dict: dict, bframe=None) -> bool:
                             audio_data = recognizer.record(src)
                             transcribed_text = recognizer.recognize_google(audio_data)  # type: ignore[attr-defined]
                         print(f"[✓] Teks audio berjaya dikesan: '{transcribed_text}'")
-                        action_dict["transcribed_text"] = transcribed_text
-                        human_delay(1.0, 3.0)
+                        # Store for next action
                         return True
                     finally:
                         if os.path.exists(mp3_file): os.remove(mp3_file)
                         if os.path.exists(wav_file): os.remove(wav_file)
-                        
+
         elif action == "transcribe_and_fill" and value:
-            # value should be the transcribed text from previous step
             resp_input = target_frame.locator("#audio-response").first
             if resp_input.is_visible(timeout=3000):
                 resp_input.fill(value)
@@ -367,280 +588,29 @@ def _execute_captcha_action(page, action_dict: dict, bframe=None) -> bool:
                 target_frame.locator("#recaptcha-verify-button").first.click(force=True)
                 human_delay(1.5, 2.5)
                 return True
-                
+
         elif action == "click_verify" and selector:
             loc = target_frame.locator(selector).first
             if loc.is_visible(timeout=3000):
                 loc.click(force=True)
                 human_delay(1.5, 2.5)
                 return True
-                
+
         elif action == "click_reload" and selector:
             loc = target_frame.locator(selector).first
             if loc.is_visible(timeout=3000):
                 loc.click(force=True)
                 human_delay(1.5, 3.0)
                 return True
-                
+
         elif action == "wait":
             human_delay(2.0, 4.0)
             return True
-            
-        elif action == "done":
-            return True
-            
+
     except Exception as e:
-        print(f"[!] LLM CAPTCHA action failed: {e}")
+        print(f"[!] LLM DOM action execution failed: {e}")
     return False
 
-def solve_captcha_with_llm(page, target_mode: str = "signup", max_attempts: int = 4) -> bool:
-    """
-    LLM-driven Audio CAPTCHA Solver.
-    Uses VLM (X09) for visual state + LLM (X00) for action planning.
-    """
-    print(f"[*] [LLM CAPTCHA] Menangani cabaran mod: {target_mode.upper()}...")
-    
-    for attempt in range(1, max_attempts + 1):
-        print(f"[*] Percubaan penyelesaian LLM #{attempt}/{max_attempts}...")
-        
-        # 1. Get VLM visual report
-        observer = b2_advisor.get_b2_observer()
-        vlm_report = {"ok": False, "data": {}}
-        if observer.enabled:
-            vlm_report = observer.inspect_captcha_screen(
-                page,
-                context_note=f"mode={target_mode}, attempt={attempt}"
-            )
-        
-        # 2. Ask LLM for next action
-        decision = _llm_captcha_decide_next_step(page, vlm_report, target_mode, attempt)
-        action = decision.get("action", "wait")
-        
-        # 3. Execute action
-        if action != "done":
-            # Find bframe for CAPTCHA actions
-            bframe = None
-            for frame in page.frames:
-                f_url = frame.url.lower()
-                if "recaptcha" in f_url and "bframe" in f_url:
-                    bframe = frame
-                    break
-            
-            _execute_captcha_action(page, decision, bframe)
-            human_delay(2.0, 4.0)
-        else:
-            print("[🤖] LLM menasihatkan CAPTCHA selesai.")
-            break
-        
-        # 4. Verify with VLM
-        if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
-            print(f"[✓] [LLM CAPTCHA] Berjaya disahkan selesai pada cubaan #{attempt}")
-            return True
-    
-    return False
-
-
-
-
-def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 4) -> bool:
-    """
-    LLM-driven Audio CAPTCHA Solver (Fasa 3).
-    Uses VLM (X09) for visual state + LLM (X00) for action planning.
-    Falls back to legacy logic if LLM fails.
-    """
-    print(f"[*] [LLM CAPTCHA] Menangani cabaran mod: {target_mode.upper()}...")
-    
-    # Try LLM-based solver first
-    try:
-        return solve_captcha_with_llm(page, target_mode, max_attempts)
-    except Exception as e:
-        print(f"[!] LLM CAPTCHA solver failed, falling back to legacy: {e}")
-        # Fallback to legacy logic
-        return _solve_captcha_legacy(page, target_mode, max_attempts)
-
-
-def _solve_captcha_legacy(page, target_mode: str = "signup", max_attempts: int = 4) -> bool:
-    """
-    Legacy CAPTCHA solver (original hardcoded logic) - kept as fallback.
-    """
-    print(f"[*] [LEGACY CAPTCHA] Menangani cabaran mod: {target_mode.upper()}...")
-
-    for attempt in range(1, max_attempts + 1):
-        print(f"[*] Percubaan penyelesaian #{attempt}/{max_attempts}...")
-
-        # 1. Kenal pasti anchor frame yang sepadan
-        anchor_frame = None
-        for frame in page.frames:
-            f_url = frame.url.lower()
-            if "recaptcha" in f_url and "anchor" in f_url and "size=invisible" not in f_url:
-                if target_mode == "signup" and "sa=signup" in f_url:
-                    anchor_frame = frame
-                    break
-                elif target_mode == "gate" and ("sa=login" in f_url or "sa=signup" not in f_url):
-                    anchor_frame = frame
-                    break
-
-        if not anchor_frame:
-            for frame in page.frames:
-                f_url = frame.url.lower()
-                if "recaptcha" in f_url and "anchor" in f_url and "size=invisible" not in f_url:
-                    anchor_frame = frame
-                    break
-
-        # 2. Klik kotak semakan anchor hanya jika pop-up cabaran belum terbuka
-        if anchor_frame and not _is_captcha_popup_visible_dom(page):
-            try:
-                chk = anchor_frame.locator("#recaptcha-anchor, .recaptcha-checkbox").first
-                if chk.is_visible(timeout=2500):
-                    if chk.get_attribute("aria-checked") != "true":
-                        print(f"[*] Mengklik kotak semak Captcha ({target_mode})....")
-                        chk.click(force=True)
-                        human_delay(1.8, 3.0)
-
-                    if chk.get_attribute("aria-checked") == "true":
-                        print(f"[✓] Kotak semak {target_mode} disahkan hijau!")
-                        token = get_recaptcha_token(page)
-                        apply_recaptcha_token_to_page(page, token)
-                        return True
-            except Exception:
-                pass
-
-        token = get_recaptcha_token(page)
-        if token and not _is_captcha_popup_visible_dom(page):
-            apply_recaptcha_token_to_page(page, token)
-            return True
-
-        # 3. Cari bframe cabaran (ikon fon kepala / gambar)
-        bframe = None
-        for _ in range(6):
-            for frame in page.frames:
-                f_url = frame.url.lower()
-                if "recaptcha" in f_url and "bframe" in f_url:
-                    bframe = frame
-                    break
-            if bframe:
-                break
-            page.wait_for_timeout(1500)
-
-        if not bframe:
-            if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
-                return True
-            continue
-
-        # 4. Mekanisme Pintar: Simulasi klik 1-4 gambar dahulu sebelum ikon telinga
-        try:
-            resp_input = bframe.locator("#audio-response").first
-            audio_already_open = False
-            try:
-                audio_already_open = resp_input.is_visible(timeout=800)
-            except Exception:
-                audio_already_open = False
-
-            if not audio_already_open:
-                tiles = bframe.locator("td.rc-imageselect-tile")
-                tile_count = tiles.count()
-                if tile_count > 0:
-                    human_delay(1.5, 2.5)
-                    pick_n = min(tile_count, random.randint(1, 4))
-                    chosen_tiles = random.sample(range(tile_count), pick_n)
-                    print(f"[*] Pop-up gambar dikesan — buat-buat klik {pick_n} petak gambar (tanpa Verify)...")
-                    for t_idx in chosen_tiles:
-                        try:
-                            t_loc = tiles.nth(t_idx)
-                            if t_loc.is_visible(timeout=1000):
-                                t_loc.click(force=True)
-                                time.sleep(random.uniform(0.35, 0.85))
-                        except Exception:
-                            continue
-
-                print("[*] Menunggu 1-3 saat sebelum klik ikon telinga (audio)...")
-                human_delay(1.0, 3.0)
-
-                audio_btn = bframe.locator("#recaptcha-audio-button").first
-                if audio_btn.is_visible(timeout=5000):
-                    print("[*] Menekan butang audio reCAPTCHA (ikon fon kepala)...")
-                    audio_btn.click(force=True)
-                    human_delay(1.0, 3.0)
-
-            dos_err = bframe.locator(".rc-doscaptcha-header, .rc-audiochallenge-error-message").first
-            if dos_err.is_visible(timeout=1500):
-                print("[!] Google mengehadkan audio ('automated queries'). Bertenang seketika...")
-                human_delay(5.0, 8.0)
-                reload_btn = bframe.locator("#recaptcha-reload-button").first
-                if reload_btn.is_visible(timeout=2000):
-                    reload_btn.click(force=True)
-                    human_delay(1.5, 3.0)
-                continue
-
-            # 5. Tunggu 1-3 saat sebelum muat turun audio MP3
-            print("[*] Menunggu 1-3 saat sebelum memuat turun audio...")
-            human_delay(1.0, 3.0)
-
-            audio_url = None
-            audio_el = bframe.locator(".rc-audiochallenge-tdownload-link, a[href*='payload/audio.mp3'], a[href*='audio']").first
-            if audio_el.is_visible(timeout=4000):
-                audio_url = audio_el.get_attribute("href")
-            else:
-                audio_src = bframe.locator("audio#player, #audio-source").first
-                if audio_src.count() > 0:
-                    audio_url = audio_src.get_attribute("src")
-
-            if audio_url:
-                print("[+] Memuat turun audio MP3 dan menukar ke format WAV...")
-                temp_dir = tempfile.gettempdir()
-                mp3_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.mp3")
-                wav_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.wav")
-
-                try:
-                    req = urllib.request.Request(
-                        audio_url,
-                        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-                    )
-                    with urllib.request.urlopen(req) as resp, open(mp3_file, "wb") as f_out:
-                        f_out.write(resp.read())
-
-                    sound = pydub.AudioSegment.from_mp3(mp3_file)
-                    sound.export(wav_file, format="wav")
-
-                    recognizer = speech_recognition.Recognizer()
-                    with speech_recognition.AudioFile(wav_file) as src:
-                        audio_data = recognizer.record(src)
-                        transcribed_text = recognizer.recognize_google(audio_data)  # type: ignore[attr-defined]
-
-                    print(f"[✓] Teks audio berjaya dikesan: '{transcribed_text}'")
-
-                    # 6. Tunggu 1-3 saat lagi sebelum menaip & Verify
-                    print("[*] Menunggu 1-3 saat sebelum menaip jawapan audio...")
-                    human_delay(1.0, 3.0)
-
-                    resp_input = bframe.locator("#audio-response").first
-                    if resp_input.is_visible(timeout=3000):
-                        resp_input.fill(transcribed_text)
-                        human_delay(0.8, 1.8)
-                        bframe.locator("#recaptcha-verify-button").first.click(force=True)
-                        human_delay(1.5, 2.5)
-
-                        # 7. Terus snapshot & teliti guna VLM: jika sudah hilang, berhenti serta-merta
-                        if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
-                            return True
-                finally:
-                    if os.path.exists(mp3_file):
-                        os.remove(mp3_file)
-                    if os.path.exists(wav_file):
-                        os.remove(wav_file)
-        except Exception as ae:
-            print(f"[*] Info percubaan audio: {ae}")
-
-        # Semakan VLM akhir pusingan sebelum memulakan percubaan seterusnya
-        if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
-            return True
-
-    return False
-
-
-# -------------------------------------------------------------
-# Alur Pendaftaran Utama Pelayar 1 (Camoufox Stealth + Sesi Redis V6)
-# -------------------------------------------------------------
 def run_step01_chromium(target_email: str) -> bool:
     """
     Pelayar 1 (Enjin Camoufox Stealth V6):
