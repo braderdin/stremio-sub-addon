@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ==============================================================================
-# PROJEK: STREMIO-SUB-ADDON (B2-ACC-SCRIPT - TEST_V7)
+# PROJEK: STREMIO-SUB-ADDON (B2-ACC-SCRIPT - TEST_A1)
 # MODUL : X13_edge_cookie_seed01_v7.py
 # FUNGSI:
 #   1. Membuka Microsoft Edge asli (stealth, locale='en-US') dengan sambungan
@@ -41,7 +41,7 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
 
 from playwright.sync_api import sync_playwright
 
-b2_session = importlib.import_module("X08_redis_session_v7")
+b2_session = importlib.import_module("X08_redis_session_a1")
 FORCED_BROWSER_LOCALE: str = b2_session.FORCED_BROWSER_LOCALE
 TEMP_DIR: Path = b2_session.TEMP_DIR
 TEMP_DIR.mkdir(parents=True, exist_ok=True)
@@ -170,7 +170,7 @@ def _parse_cookie_payload(raw_text: str) -> Optional[Dict[str, Any]]:
         "origins": origins,
         "session_storage": ss_map,
         "captured_at_utc": datetime.now(timezone.utc).isoformat(),
-        "source_engine": "real_edge_v7",
+        "source_engine": "real_edge_a1",
         "forced_locale": FORCED_BROWSER_LOCALE,
         "cookie_domains": sorted({str(c.get("domain") or "") for c in cookies if c.get("domain")}),
         "cookie_names": sorted({str(c.get("name") or "") for c in cookies if c.get("name")}),
@@ -199,7 +199,7 @@ def save_edge_state_to_redis(
     state_dict["session_storage"] = ss_map
     state_dict["cookie_domains"] = cookie_domains
     state_dict["cookie_names"] = cookie_names
-    state_dict["source_engine"] = "real_edge_v7"
+    state_dict["source_engine"] = "real_edge_a1"
     state_dict["stage_label"] = stage_label
 
     store = b2_session.UpstashPermanentStore()
@@ -218,7 +218,7 @@ def save_edge_state_to_redis(
     envelope = {
         "compressed_b64": compressed_b64,
         "captured_at_utc": state_dict.get("captured_at_utc", ""),
-        "source_engine": "real_edge_v7",
+        "source_engine": "real_edge_a1",
         "stage_label": stage_label,
         "forced_locale": FORCED_BROWSER_LOCALE,
         "cookies_count": len(all_cookies),
@@ -334,7 +334,7 @@ def run_edge_cookie_seed(start_url: str = "") -> None:
         )
         context.add_init_script(EDGE_STEALTH_INIT_JS)
         if saved_cookies:
-            context.add_cookies(saved_cookies)
+            context.add_cookies(saved_cookies)  # type: ignore[arg-type]
             if isinstance(saved_state, dict) and hasattr(b2_session, "inject_b2_session_scripts"):
                 try:
                     b2_session.inject_b2_session_scripts(context, saved_state)
@@ -422,7 +422,7 @@ if __name__ == "__main__":
         store = b2_session.UpstashPermanentStore()
         print(json.dumps({
             "ok": True,
-            "module": "X13_edge_cookie_seed01_v7",
+            "module": "X13_edge_cookie_seed01_a1",
             "mode": "DRY_RUN",
             "redis_key": EDGE_REDIS_KEY,
             "redis_configured": store.is_configured(),

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ==============================================================================
-# PROJEK: STREMIO-SUB-ADDON (B2-ACC-SCRIPT - TEST_V7)
+# PROJEK: STREMIO-SUB-ADDON (B2-ACC-SCRIPT - TEST_A1)
 # MODUL : X09_vlm_llm_advisor_v7.py
 # FUNGSI:
 #   1. Membaca HF_TOKEN daripada /home/braderdin/stremio-sub-addon/.env.local.
@@ -32,7 +32,7 @@ from typing import Any, Dict, Optional
 # -------------------------------------------------------------
 # Penyelarasan Jalur Direktori & Pemuatan .env.local Tanpa Ralat Baris
 # -------------------------------------------------------------
-CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V7
+CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_A1
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
 ROOT_DIR = PARENT_DIR.parent                            # .../stremio-sub-addon
 TEST_DIR = PARENT_DIR / "TEST"
@@ -498,7 +498,7 @@ if __name__ == "__main__":
     obs = get_b2_observer()
     print(json.dumps({
         "ok": obs.enabled,
-        "module": "X09_vlm_llm_advisor_v7",
+        "module": "X09_vlm_llm_advisor_a1",
         "mode": "DRY_RUN" if args.dry_run else "CHECK",
         "env_local_path": str(ENV_LOCAL_PATH),
         "hf_token_configured": obs.enabled,

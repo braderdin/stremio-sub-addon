@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ==============================================================================
-# PROJEK: STREMIO-SUB-ADDON (B2-ACC-SCRIPT - TEST_V7)
+# PROJEK: STREMIO-SUB-ADDON (B2-ACC-SCRIPT - TEST_A1)
 # MODUL : X12_camoufox_cookie_seed_v7.py
 # FUNGSI:
 #   1. Membuka Camoufox (geoip=True, locale='en-US') & halaman Cookie-Editor.
@@ -37,7 +37,7 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
 
 from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
 
-b2_session = importlib.import_module("X08_redis_session_v7")
+b2_session = importlib.import_module("X08_redis_session_a1")
 FORCED_BROWSER_LOCALE: str = b2_session.FORCED_BROWSER_LOCALE
 
 CAMOUFOX_REDIS_KEY = os.getenv(
@@ -113,7 +113,7 @@ def _parse_cookie_payload(raw_text: str) -> Optional[Dict[str, Any]]:
         "origins": origins,
         "session_storage": ss_map,
         "captured_at_utc": datetime.now(timezone.utc).isoformat(),
-        "source_engine": "camoufox_v7",
+        "source_engine": "camoufox_a1",
         "forced_locale": FORCED_BROWSER_LOCALE,
         "cookie_domains": sorted({str(c.get("domain") or "") for c in cookies if c.get("domain")}),
         "cookie_names": sorted({str(c.get("name") or "") for c in cookies if c.get("name")}),
@@ -141,7 +141,7 @@ def save_camoufox_state_to_redis(
         primary_domain = next((d.lstrip(".") for d in cookie_domains if d.lstrip(".")), "")
         if primary_domain and "backblaze.com" not in primary_domain:
             state_dict["site"] = f"https://{primary_domain}"
-    state_dict["source_engine"] = "camoufox_v7"
+    state_dict["source_engine"] = "camoufox_a1"
     state_dict["stage_label"] = stage_label
 
     store = b2_session.UpstashPermanentStore()
@@ -160,7 +160,7 @@ def save_camoufox_state_to_redis(
     envelope = {
         "compressed_b64": compressed_b64,
         "captured_at_utc": state_dict.get("captured_at_utc", ""),
-        "source_engine": "camoufox_v7",
+        "source_engine": "camoufox_a1",
         "stage_label": stage_label,
         "forced_locale": FORCED_BROWSER_LOCALE,
         "cookies_count": len(all_cookies),
@@ -308,7 +308,7 @@ if __name__ == "__main__":
         store = b2_session.UpstashPermanentStore()
         print(json.dumps({
             "ok": True,
-            "module": "X12_camoufox_cookie_seed_v7",
+            "module": "X12_camoufox_cookie_seed_a1",
             "mode": "DRY_RUN",
             "redis_key": CAMOUFOX_REDIS_KEY,
             "redis_configured": store.is_configured(),
