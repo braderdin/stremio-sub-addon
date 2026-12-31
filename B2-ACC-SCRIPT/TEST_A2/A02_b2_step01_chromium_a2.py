@@ -19,7 +19,7 @@ from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
 # -------------------------------------------------------------
 # Penyelarasan Jalur Direktori (sys.path)
 # -------------------------------------------------------------
-CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V7
+CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_A2
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
 ROOT_DIR = PARENT_DIR.parent                            # .../stremio-sub-addon
 TEST_DIR = PARENT_DIR / "TEST"
@@ -29,9 +29,9 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
         sys.path.insert(0, p)
 
 # Pengurus Sesi Redis, VLM Advisor & Bahasa en-US (V6)
-b2_session = importlib.import_module("X08_redis_session_v7")
-b2_advisor = importlib.import_module("X09_vlm_llm_advisor_v7")
-camoufox_seed = importlib.import_module("X12_camoufox_cookie_seed_v7")
+b2_session = importlib.import_module("A08_redis_session_a2")
+b2_advisor = importlib.import_module("A09_vlm_llm_advisor_a2")
+camoufox_seed = importlib.import_module("A12_camoufox_cookie_seed_a2")
 FORCED_BROWSER_LOCALE = b2_session.FORCED_BROWSER_LOCALE
 
 
@@ -680,7 +680,7 @@ if __name__ == "__main__":
         st = camoufox_seed.load_camoufox_state_from_redis()
         print(json.dumps({
             "ok": True,
-            "module": "X02_b2_step01_chromium_v7",
+            "module": "A02_b2_step01_chromium_a2",
             "mode": "DRY_RUN",
             "storage_mode": "REDIS_ONLY",
             "forced_locale": FORCED_BROWSER_LOCALE,

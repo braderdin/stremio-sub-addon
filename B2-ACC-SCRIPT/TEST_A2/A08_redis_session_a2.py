@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # ==============================================================================
-# PROJEK: STREMIO-SUB-ADDON (B2-ACC-SCRIPT - TEST_V7)
-# MODUL : X08_redis_session_v7.py
+# PROJEK: STREMIO-SUB-ADDON (B2-ACC-SCRIPT - TEST_A2)
+# MODUL : A08_redis_session_a2.py
 # FUNGSI:
 #   1. Membaca UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN, dan REDIS_TCP_URL
 #      daripada /home/braderdin/stremio-sub-addon/.env.local.
@@ -35,7 +35,7 @@ from typing import Any, Callable, Dict, List, Optional
 # -------------------------------------------------------------
 # Penyelarasan Laluan Direktori (sys.path)
 # -------------------------------------------------------------
-CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V7
+CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_A2
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
 ROOT_DIR = PARENT_DIR.parent                            # .../stremio-sub-addon
 TEST_DIR = PARENT_DIR / "TEST"
@@ -46,7 +46,7 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
 
 ENV_LOCAL_PATH = ROOT_DIR / ".env.local"
 FORCED_BROWSER_LOCALE = "en-US"
-REDIS_B2_SESSION_KEY = os.getenv("B2_V7_EDGE_REDIS_KEY", "b2:acc_script:v7:edge_state").strip()
+REDIS_B2_SESSION_KEY = os.getenv("B2_A2_EDGE_REDIS_KEY", "b2:acc_script:a2:edge_state").strip()
 
 
 def _load_root_env_local() -> None:
@@ -800,7 +800,7 @@ if __name__ == "__main__":
 
     summary = {
         "ok": bool(ping_res.get("ok")),
-        "module": "X08_redis_session_v7",
+        "module": "A08_redis_session_a2",
         "mode": "DRY_RUN" if args.dry_run else "CHECK",
         "storage_mode": "REDIS_ONLY",
         "env_local_path": str(ENV_LOCAL_PATH),

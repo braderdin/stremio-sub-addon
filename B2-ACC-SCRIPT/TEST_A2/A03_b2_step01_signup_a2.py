@@ -9,7 +9,7 @@ from pathlib import Path
 # -------------------------------------------------------------
 # Penyelarasan Laluan Direktori
 # -------------------------------------------------------------
-CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V7
+CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_A2
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
 ROOT_DIR = PARENT_DIR.parent                            # .../stremio-sub-addon
 TEST_DIR = PARENT_DIR / "TEST"
@@ -103,7 +103,7 @@ if __name__ == "__main__":
     if args.dry_run:
         print(json.dumps({
             "ok": True,
-            "module": "X03_b2_step01_signup_v7",
+            "module": "A03_b2_step01_signup_a2",
             "mode": "DRY_RUN",
             "standby_urls": [
                 "https://www.wikipedia.org/",

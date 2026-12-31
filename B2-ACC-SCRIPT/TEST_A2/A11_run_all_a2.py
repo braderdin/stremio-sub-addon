@@ -9,7 +9,7 @@ from pathlib import Path
 # -------------------------------------------------------------
 # Penyelarasan Laluan Direktori (sys.path)
 # -------------------------------------------------------------
-CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_V7
+CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_A2
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
 ROOT_DIR = PARENT_DIR.parent                            # .../stremio-sub-addon
 TEST_DIR = PARENT_DIR / "TEST"
@@ -20,8 +20,8 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
 
 # Import konfigurasi, pengurus sesi Redis dan worker versi V6
 b2_config = importlib.import_module("00_b2_config")
-b2_session = importlib.import_module("X08_redis_session_v7")
-browser_worker = importlib.import_module("X01_b2_browser_worker_v7")
+b2_session = importlib.import_module("A08_redis_session_a2")
+browser_worker = importlib.import_module("A01_b2_browser_worker_a2")
 
 
 def sync_env_file(output_path: Path, all_accounts_dict: dict):
@@ -143,7 +143,7 @@ if __name__ == "__main__":
         st = b2_session.load_b2_session_from_redis()
         print(json.dumps({
             "ok": True,
-            "module": "X11_run_all_v7",
+            "module": "A11_run_all_a2",
             "mode": "DRY_RUN",
             "total_accounts_in_queue": len(b2_config.ACCOUNTS_QUEUE),
             "forced_locale": b2_session.FORCED_BROWSER_LOCALE,

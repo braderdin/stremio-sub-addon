@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # ==============================================================================
-# PROJEK: STREMIO-SUB-ADDON (B2-ACC-SCRIPT - TEST_V7)
-# MODUL : X13_edge_cookie_seed01_v7.py
+# PROJEK: STREMIO-SUB-ADDON (B2-ACC-SCRIPT - TEST_A2)
+# MODUL : A13_edge_cookie_seed01_a2.py
 # FUNGSI:
 #   1. Membuka Microsoft Edge asli (stealth, locale='en-US') dengan sambungan
 #      Cookie-Editor dipramuat (--load-extension) & laman https://www.google.com/.
 #   2. Menyimpan JSON kuki (clipboard / live / paste) secara KEKAL (tanpa TTL)
-#      ke kunci Redis Edge sedia ada: b2:acc_script:v7:edge_state.
+#      ke kunci Redis Edge sedia ada: b2:acc_script:a2:edge_state.
 # ==============================================================================
 
 from __future__ import annotations
@@ -41,13 +41,13 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
 
 from playwright.sync_api import sync_playwright
 
-b2_session = importlib.import_module("X08_redis_session_v7")
+b2_session = importlib.import_module("A08_redis_session_a2")
 FORCED_BROWSER_LOCALE: str = b2_session.FORCED_BROWSER_LOCALE
 TEMP_DIR: Path = b2_session.TEMP_DIR
 TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
 EDGE_REDIS_KEY: str = os.getenv(
-    "B2_V7_EDGE_REDIS_KEY",
+    "B2_A2_EDGE_REDIS_KEY",
     b2_session.REDIS_B2_SESSION_KEY,
 ).strip()
 EDGE_LINUX_BINARY = Path("/usr/bin/microsoft-edge")
@@ -170,7 +170,7 @@ def _parse_cookie_payload(raw_text: str) -> Optional[Dict[str, Any]]:
         "origins": origins,
         "session_storage": ss_map,
         "captured_at_utc": datetime.now(timezone.utc).isoformat(),
-        "source_engine": "real_edge_v7",
+        "source_engine": "real_edge_a2",
         "forced_locale": FORCED_BROWSER_LOCALE,
         "cookie_domains": sorted({str(c.get("domain") or "") for c in cookies if c.get("domain")}),
         "cookie_names": sorted({str(c.get("name") or "") for c in cookies if c.get("name")}),
@@ -199,7 +199,7 @@ def save_edge_state_to_redis(
     state_dict["session_storage"] = ss_map
     state_dict["cookie_domains"] = cookie_domains
     state_dict["cookie_names"] = cookie_names
-    state_dict["source_engine"] = "real_edge_v7"
+    state_dict["source_engine"] = "real_edge_a2"
     state_dict["stage_label"] = stage_label
 
     store = b2_session.UpstashPermanentStore()
@@ -218,7 +218,7 @@ def save_edge_state_to_redis(
     envelope = {
         "compressed_b64": compressed_b64,
         "captured_at_utc": state_dict.get("captured_at_utc", ""),
-        "source_engine": "real_edge_v7",
+        "source_engine": "real_edge_a2",
         "stage_label": stage_label,
         "forced_locale": FORCED_BROWSER_LOCALE,
         "cookies_count": len(all_cookies),
@@ -297,10 +297,10 @@ def run_edge_cookie_seed(start_url: str = "") -> None:
     target_url = start_url.strip() or (
         str(saved_state.get("site") or "").strip() if isinstance(saved_state, dict) else ""
     ) or DEFAULT_TARGET_URL
-    print(f"[X13] Kunci Redis Edge: {EDGE_REDIS_KEY} | locale={FORCED_BROWSER_LOCALE} | profil={EDGE_LINUX_PROFILE.name}")
+    print(f"[A13] Kunci Redis Edge: {EDGE_REDIS_KEY} | locale={FORCED_BROWSER_LOCALE} | profil={EDGE_LINUX_PROFILE.name}")
     if saved_cookies:
         print(
-            f"[X13] Sesi Redis Edge dimuatkan: {len(saved_cookies)} kuki | "
+            f"[A13] Sesi Redis Edge dimuatkan: {len(saved_cookies)} kuki | "
             f"domain={saved_state.get('cookie_domains', []) if isinstance(saved_state, dict) else []}"
         )
 
@@ -339,7 +339,7 @@ def run_edge_cookie_seed(start_url: str = "") -> None:
                 try:
                     b2_session.inject_b2_session_scripts(context, saved_state)
                 except Exception as inj_exc:
-                    print(f"[!] [X13] Info suntikan skrip sesi Edge: {inj_exc}")
+                    print(f"[!] [A13] Info suntikan skrip sesi Edge: {inj_exc}")
 
         page = context.pages[0] if context.pages else context.new_page()
         page.goto(target_url, wait_until="domcontentloaded", timeout=45000)
@@ -422,7 +422,7 @@ if __name__ == "__main__":
         store = b2_session.UpstashPermanentStore()
         print(json.dumps({
             "ok": True,
-            "module": "X13_edge_cookie_seed01_v7",
+            "module": "A13_edge_cookie_seed01_a2",
             "mode": "DRY_RUN",
             "redis_key": EDGE_REDIS_KEY,
             "redis_configured": store.is_configured(),
