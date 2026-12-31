@@ -44,7 +44,7 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
 ENV_LOCAL_PATH = ROOT_DIR / ".env.local"
 MYT = timezone(timedelta(hours=8))
 
-VLM_MAX_TOKENS = 2500
+VLM_MAX_TOKENS = 1024
 VLM_TARGET_DIM_PX = 512
 LLM_MAX_TOKENS = 5000
 
@@ -202,7 +202,8 @@ class B2VlmLlmObserver:
                 image_max_dim=VLM_TARGET_DIM_PX,
                 custom_prompt=user_prompt,
                 custom_system_prompt=system_prompt,
-                temperature=0.10,
+                temperature=0.0,
+                json_mode=False,
                 max_tokens=VLM_MAX_TOKENS,
             )
             elapsed = round(time.perf_counter() - t0, 2)

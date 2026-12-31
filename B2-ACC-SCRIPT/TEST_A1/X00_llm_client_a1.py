@@ -9,7 +9,6 @@ All prompts loaded from TEST_A1/prompts/*.txt (English).
 """
 import os
 import json
-import json
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Literal
@@ -110,12 +109,24 @@ def _load_prompt(name: str) -> str:
     return path.read_text(encoding="utf-8").strip()
 
 # ================= CORE HTTP CALL =================
+def _strip_json_fences(text: str) -> str:
+    s = (text or "").strip()
+    if s.startswith("```"):
+        lines = s.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        s = "\n".join(lines).strip()
+    return s
+
 def _call_llm_http(
     messages: List[Dict[str, str]],
     temperature: float,
     top_p: float,
     max_tokens: int,
     reasoning_effort: Optional[str] = None,
+    json_mode: bool = False,
 ) -> Tuple[str, Dict[str, Any]]:
     """Raw HTTP call to /v1/chat/completions"""
     base = _BASE_URL.rstrip("/")  # type: ignore[union-attr]
@@ -133,8 +144,12 @@ def _call_llm_http(
         "max_tokens": max_tokens,
         "stream": False,
     }
-    if reasoning_effort:
-        payload["extra_body"] = {"reasoning_effort": reasoning_effort}
+    if reasoning_effort == "off":
+        payload["reasoning"] = {"enabled": False}
+    elif reasoning_effort:
+        payload["reasoning"] = {"effort": reasoning_effort}
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
 
     with httpx.Client(timeout=120.0) as client:
         resp = client.post(url, headers=headers, json=payload)
@@ -187,10 +202,10 @@ def llm_complete(
         )
     else:  # json_strict
         content, usage = _call_llm_http(
-            messages, temperature=0.0, top_p=1.0, max_tokens=8000, reasoning_effort=None
+            messages, temperature=0.0, top_p=1.0, max_tokens=8000, reasoning_effort="off", json_mode=True
         )
 
-    parsed = json.loads(content)
+    parsed = json.loads(_strip_json_fences(content))
     return parsed, usage
 
 # ================= CONVENIENCE FUNCTIONS =================

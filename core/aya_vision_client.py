@@ -117,7 +117,7 @@ def resolve_credentials(
 def prepare_png_512_data_url(
     image_source: Union[str, Path, bytes, Image.Image],
     max_dim_px: int = DEFAULT_IMAGE_DIM_PX,
-    enhance_text: bool = True,
+    enhance_text: bool = False,
 ) -> Dict[str, Any]:
     """
     Kompress sebarang imej asal ke PNG lossless kualiti tinggi dengan sisi
@@ -213,7 +213,7 @@ class AyaVisionConfig:
     model: str = DEFAULT_MODEL
     system_prompt: Optional[str] = None
     max_tokens: int = DEFAULT_MAX_TOKENS
-    temperature: float = 0.2
+    temperature: float = 0.3
     p: Optional[float] = None
     k: Optional[int] = None
     frequency_penalty: Optional[float] = None
@@ -222,7 +222,7 @@ class AyaVisionConfig:
     stop_sequences: List[str] = field(default_factory=list)
     image_max_dim: int = DEFAULT_IMAGE_DIM_PX
     image_detail: str = "auto"  # "low" | "high" | "auto"
-    enhance_text: bool = True
+    enhance_text: bool = False
     session_id: Optional[str] = None
     timeout_sec: int = 90
 
@@ -340,7 +340,7 @@ class AyaVisionClient:
             payload["stop_sequences"] = list(cfg.stop_sequences)
         if cfg.session_id:
             payload["session_id"] = cfg.session_id
-        if response_format:
+        if response_format and not str(cfg.model).lower().startswith(("c4ai-aya-vision", "aya-vision")):
             payload["response_format"] = response_format
 
         data = self._post_json("/cohere/chat", payload, timeout_sec=cfg.timeout_sec)
@@ -390,9 +390,10 @@ class AyaVisionClient:
         topic_hint: str = "",
         custom_prompt: str = "",
         custom_system_prompt: str = "",
-        temperature: float = 0.20,
+        temperature: float = 0.0,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         image_detail: str = "auto",
+        json_mode: bool = False,
     ) -> Dict[str, Any]:
         """Antaramuka serasi F03 dengan auto-kompress 512px PNG & prompt bebas."""
         t0 = time.perf_counter()
@@ -420,7 +421,8 @@ class AyaVisionClient:
             timeout_sec=self.default_config.timeout_sec,
         )
         try:
-            data = self.chat(prompt=usr_p, images=[image_source], system_prompt=sys_p, config=cfg)
+            rf = {"type": "json_object"} if json_mode else None
+            data = self.chat(prompt=usr_p, images=[image_source], system_prompt=sys_p, config=cfg, response_format=rf)
             clean_txt = _extract_text_from_response(data)
             prep_info = (data.get("_image_prep") or [{}])[0]
             return {
