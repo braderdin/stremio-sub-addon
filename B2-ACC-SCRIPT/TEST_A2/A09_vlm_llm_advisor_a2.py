@@ -4,7 +4,7 @@
 # MODUL : A09_vlm_llm_advisor_a2.py
 # FUNGSI:
 #   1. Membaca HF_TOKEN daripada /home/braderdin/stremio-sub-addon/.env.local.
-#   2. Pemerhati Visual VLM Qwen3.5-4B (mod no_thinking, max_tokens=2500, dimensi
+#   2. Pemerhati Visual VLM Cohere Command A+ (command-a-plus-05-2026, thinking=1024, max_tokens=4096, detail=high)
 #      mampatan jelas 512px) untuk memantau skrin pelayar pada peringkat kritikal:
 #      - Kemunculan & status penyelesaian Captcha (grid gambar vs audio)
 #      - Pengisian emel & tindak balas butang 'Get Started Free'
@@ -44,7 +44,9 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
 ENV_LOCAL_PATH = ROOT_DIR / ".env.local"
 MYT = timezone(timedelta(hours=8))
 
-VLM_MAX_TOKENS = 2500
+VLM_MAX_TOKENS = 4096
+VLM_THINKING_BUDGET = 1024
+VLM_IMAGE_DETAIL = "high"
 VLM_TARGET_DIM_PX = 512
 LLM_MAX_TOKENS = 5000
 
@@ -82,7 +84,8 @@ TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
 from core_mini_engine.F01_hf_mini_space_guard import get_mini_space_guard
 from core_mini_engine.F02_hf_qwen35_llm_engine import get_mini_llm_engine
-from core_mini_engine.F03_hf_qwen35_vlm_auditor import get_mini_vlm_auditor
+import base64
+from core_mini_engine.F05_hf_cohere_command_a_plus_client import CommandAPlusConfig, get_command_a_plus_client
 
 
 def _ts_myt() -> str:
@@ -159,8 +162,8 @@ class B2VlmLlmObserver:
     def __init__(self) -> None:
         self.guard = get_mini_space_guard()
         self.llm = get_mini_llm_engine()
-        self.vlm = get_mini_vlm_auditor()
-        self.enabled = bool(self.guard.hf_token)
+        self.vlm = get_command_a_plus_client()
+        self.enabled = bool(self.vlm.token)
 
     def _capture_and_observe_vlm(
         self,
@@ -171,36 +174,60 @@ class B2VlmLlmObserver:
         user_prompt: str,
     ) -> Dict[str, Any]:
         if not self.enabled:
-            return {"ok": False, "error": "HF_TOKEN tiada dalam .env.local"}
+            return {"ok": False, "error": "COHERE_HF_TOKEN tiada dalam .env.local"}
 
         t0 = time.perf_counter()
-        print(f"[{_ts_myt()}] [👁️ VLM 512px] Memerhati peringkat '{stage_tag}' (no_thinking, max_tokens={VLM_MAX_TOKENS})...")
+        print(
+            f"[{_ts_myt()}] [👁️ COMMAND A+] Memerhati peringkat '{stage_tag}' "
+            f"(detail={VLM_IMAGE_DETAIL}, thinking={VLM_THINKING_BUDGET}, max_tokens={VLM_MAX_TOKENS})..."
+        )
         try:
             png_bytes = page.screenshot(type="png", full_page=False)
-            res = self.vlm.analyze_single_image(
-                image_source=png_bytes,
-                image_max_dim=VLM_TARGET_DIM_PX,
-                custom_prompt=user_prompt,
-                custom_system_prompt=system_prompt,
-                temperature=0.10,
+            vp = getattr(page, "viewport_size", None) or {}
+            dim_label = f"{vp.get('width', '?')}x{vp.get('height', '?')}"
+            size_kb = round(len(png_bytes) / 1024.0, 2)
+            data_url = "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")
+
+            cfg = CommandAPlusConfig(
+                model=self.vlm.default_config.model,
+                system_prompt=system_prompt,
                 max_tokens=VLM_MAX_TOKENS,
+                temperature=0.0,
+                p=0.75,
+                k=0,
+                thinking_enabled=True,
+                thinking_budget=VLM_THINKING_BUDGET,
+                image_detail=VLM_IMAGE_DETAIL,
+                timeout_sec=120,
+            )
+            res = self.vlm.chat(
+                prompt=user_prompt,
+                images=[data_url],
+                config=cfg,
+                response_format={"type": "json_object"},
             )
             elapsed = round(time.perf_counter() - t0, 2)
-            if not res.get("ok"):
-                print(f"[{_ts_myt()}] [!] [VLM] Gagal panggilan ({elapsed}s): {res.get('error')}")
-                return {"ok": False, "elapsed_sec": elapsed, "error": res.get("error")}
 
-            raw_txt = str(res.get("text") or "")
+            raw_txt = str(res.get("text") or "").strip()
+            if not raw_txt:
+                msg_content = (res.get("message") or {}).get("content", [])
+                if isinstance(msg_content, list):
+                    raw_txt = "".join(
+                        str(b.get("text", ""))
+                        for b in msg_content
+                        if isinstance(b, dict) and b.get("type") == "text"
+                    ).strip()
+
             parsed = _extract_json_dict(raw_txt) or {}
             print(
-                f"[{_ts_myt()}] [✓] [VLM {res.get('dimensions', '512px')}] Selesai dalam {elapsed}s -> "
+                f"[{_ts_myt()}] [✓] [COMMAND A+ {dim_label}] Selesai dalam {elapsed}s -> "
                 f"state={parsed.get('page_state', 'UNKNOWN')}"
             )
             return {
                 "ok": True,
                 "stage_tag": stage_tag,
-                "dimensions": res.get("dimensions"),
-                "compressed_kb": res.get("compressed_kb"),
+                "dimensions": dim_label,
+                "compressed_kb": size_kb,
                 "elapsed_sec": elapsed,
                 "data": parsed,
                 "raw_text": raw_txt,
@@ -503,6 +530,6 @@ if __name__ == "__main__":
         "env_local_path": str(ENV_LOCAL_PATH),
         "hf_token_configured": obs.enabled,
         "space_id": obs.guard.space_id,
-        "vlm_config": {"mode": "no_thinking", "max_tokens": VLM_MAX_TOKENS, "compress_px": VLM_TARGET_DIM_PX},
+        "vlm_config": {"provider": "core_mini_engine.F05_hf_cohere_command_a_plus_client", "model": obs.vlm.default_config.model, "mode": "thinking", "thinking_budget": VLM_THINKING_BUDGET, "max_tokens": VLM_MAX_TOKENS, "image_detail": VLM_IMAGE_DETAIL, "cred_source": obs.vlm.cred_source},
         "llm_config": {"mode": "thinking", "max_tokens": LLM_MAX_TOKENS},
     }, indent=2, ensure_ascii=False))

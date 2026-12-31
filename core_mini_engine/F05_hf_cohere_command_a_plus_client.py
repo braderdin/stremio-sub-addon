@@ -15,7 +15,7 @@
 #   - Pilihan detail   : "low" (256 tok), "high" (tile 512px), "auto" (default).
 # Sumber Kredensial :
 #   - os.environ (GitHub Secrets) -> COHERE_HF_BASE_URL & COHERE_HF_TOKEN
-#   - Fallback: /home/braderdin/playground-canvas/.env.local
+#   - Fallback: /home/braderdin/stremio-sub-addon/.env.local
 # Nota Penting :
 #   - Jangan cetak nilai token/kunci mentah ke log atau terminal.
 #   - `thinking.token_budget` akan di-auto-clamp <= `max_tokens`.
@@ -51,7 +51,7 @@ MAX_OUTPUT_CEILING = 64_000
 MAX_IMAGES_PER_REQ = 20
 MAX_TOTAL_IMAGE_BYTES = 20 * 1024 * 1024
 ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
-DEFAULT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env.local"
+DEFAULT_ENV_FILE = Path(__file__).resolve().parents[1] / ".env.local"
 
 
 # [PENANDA FUNGSI: Pembaca Kredensial .env.local / GitHub Secrets]
@@ -174,7 +174,7 @@ class CommandAPlusClient:
             "Authorization": f"Bearer {self.token}",
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "playground-canvas-F05/1.0",
+            "User-Agent": "stremio-sub-addon-F05/1.0",
         }
 
     def _post_json(self, path: str, payload: Dict[str, Any], timeout_sec: int) -> Dict[str, Any]:
