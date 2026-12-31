@@ -27,6 +27,8 @@ browser_worker_v6 = importlib.import_module("X01_b2_browser_worker_a1")
 
 # Import modul tugas kecil Pelayar 1 V6 (Camoufox + Sesi Redis + en-US)
 step01_chromium = importlib.import_module("X02_b2_step01_chromium_a1")
+# Import Turnstile resolver
+resolve_cloudflare_turnstile = step01_chromium.resolve_cloudflare_turnstile
 
 
 def sync_env_file(output_path: Path, all_accounts_dict: dict):

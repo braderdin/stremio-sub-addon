@@ -17,6 +17,8 @@ import speech_recognition
 # Enjin Pelayar Stealth Camoufox
 from camoufox.sync_api import Camoufox  # pyright: ignore[reportMissingImports]
 from X00_llm_client_a1 import llm_get_selector_sync
+from X00_llm_client_a1 import llm_agent
+import asyncio
 
 # -------------------------------------------------------------
 # Penyelarasan Jalur Direktori (sys.path)
@@ -224,13 +226,13 @@ def _verify_captcha_cleared_with_vlm(page, target_mode: str, attempt: int) -> bo
     return bool(token and not dom_popup_open)
 
 # ================= LLM AUDIO CAPTCHA PLANNER =================
-async def _capture_axtree_for_captcha(page, max_nodes: int = 150) -> dict:
-    """Capture AXTree for CAPTCHA context."""
+def _capture_axtree_for_captcha(page, max_nodes: int = 150) -> dict:
+    """Capture AXTree for CAPTCHA context. SYNCHRONOUS."""
     try:
-        root = await page.query_selector("body")
+        root = page.query_selector("body")
         if not root:
             return {}
-        ax_tree = await page.accessibility.snapshot(root=root, interesting_only=True)
+        ax_tree = page.accessibility.snapshot(root=root, interesting_only=True)
         return _truncate_axtree_captcha(ax_tree, max_nodes)
     except Exception:
         return {}
@@ -258,12 +260,7 @@ def _llm_captcha_decide_next_step(page, vlm_report: dict, target_mode: str, atte
     import json
     try:
         # Capture AXTree
-        try:
-            loop = asyncio.get_event_loop()
-        except RuntimeError:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-        ax_tree = loop.run_until_complete(_capture_axtree_for_captcha(page))
+        ax_tree = _capture_axtree_for_captcha(page)
         
         if not ax_tree:
             return {"action": "wait", "reason": "AXTree capture failed"}
@@ -299,30 +296,70 @@ def _execute_captcha_action(page, action_dict: dict, bframe=None) -> bool:
     
     try:
         target_frame = bframe if bframe else page
-        if action == "click" and selector:
+        
+        if action == "click_checkbox" and selector:
             loc = target_frame.locator(selector).first
             if loc.is_visible(timeout=3000):
                 loc.click(force=True)
+                human_delay(1.8, 3.0)
                 return True
-        elif action == "fill" and selector and value:
+                
+        elif action == "click_audio_button" and selector:
             loc = target_frame.locator(selector).first
-            if loc.is_visible(timeout=3000):
-                loc.fill(value)
+            if loc.is_visible(timeout=5000):
+                loc.click(force=True)
+                human_delay(1.0, 3.0)
                 return True
-        elif action == "wait":
-            import time
-            time.sleep(2.0)
-            return True
+                
+        elif action == "click_image_tile" and selector:
+            # Click 1-3 random tiles
+            tiles = target_frame.locator(selector)
+            tile_count = tiles.count()
+            if tile_count > 0:
+                pick_n = min(tile_count, random.randint(1, 3))
+                chosen = random.sample(range(tile_count), pick_n)
+                for t_idx in chosen:
+                    try:
+                        tiles.nth(t_idx).click(force=True)
+                        time.sleep(random.uniform(0.35, 0.85))
+                    except Exception:
+                        continue
+                human_delay(1.0, 3.0)
+                return True
+                
         elif action == "download_audio" and selector:
-            # Special action: download audio from selector (href)
             loc = target_frame.locator(selector).first
-            if loc.is_visible(timeout=3000):
+            if loc.is_visible(timeout=4000):
                 href = loc.get_attribute("href")
                 if href:
-                    action_dict["audio_url"] = href
-                    return True
-        elif action == "transcribe_and_submit" and value:
-            # Special: value contains transcribed text
+                    # Download and transcribe audio
+                    print("[+] Memuat turun audio MP3 dan menukar ke format WAV...")
+                    temp_dir = tempfile.gettempdir()
+                    mp3_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.mp3")
+                    wav_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.wav")
+                    try:
+                        req = urllib.request.Request(
+                            href,
+                            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+                        )
+                        with urllib.request.urlopen(req) as resp, open(mp3_file, "wb") as f_out:
+                            f_out.write(resp.read())
+                        sound = pydub.AudioSegment.from_mp3(mp3_file)
+                        sound.export(wav_file, format="wav")
+                        recognizer = speech_recognition.Recognizer()
+                        with speech_recognition.AudioFile(wav_file) as src:
+                            audio_data = recognizer.record(src)
+                            transcribed_text = recognizer.recognize_google(audio_data)  # type: ignore[attr-defined]
+                        print(f"[✓] Teks audio berjaya dikesan: '{transcribed_text}'")
+                        action_dict["transcribed_text"] = transcribed_text
+                        human_delay(1.0, 3.0)
+                        return True
+                    finally:
+                        if os.path.exists(mp3_file): os.remove(mp3_file)
+                        if os.path.exists(wav_file): os.remove(wav_file)
+                        
+        elif action == "transcribe_and_fill" and value:
+            # value should be the transcribed text from previous step
             resp_input = target_frame.locator("#audio-response").first
             if resp_input.is_visible(timeout=3000):
                 resp_input.fill(value)
@@ -330,8 +367,28 @@ def _execute_captcha_action(page, action_dict: dict, bframe=None) -> bool:
                 target_frame.locator("#recaptcha-verify-button").first.click(force=True)
                 human_delay(1.5, 2.5)
                 return True
+                
+        elif action == "click_verify" and selector:
+            loc = target_frame.locator(selector).first
+            if loc.is_visible(timeout=3000):
+                loc.click(force=True)
+                human_delay(1.5, 2.5)
+                return True
+                
+        elif action == "click_reload" and selector:
+            loc = target_frame.locator(selector).first
+            if loc.is_visible(timeout=3000):
+                loc.click(force=True)
+                human_delay(1.5, 3.0)
+                return True
+                
+        elif action == "wait":
+            human_delay(2.0, 4.0)
+            return True
+            
         elif action == "done":
             return True
+            
     except Exception as e:
         print(f"[!] LLM CAPTCHA action failed: {e}")
     return False
@@ -387,14 +444,26 @@ def solve_captcha_with_llm(page, target_mode: str = "signup", max_attempts: int 
 
 def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 4) -> bool:
     """
-    Penyelesai Audio Pintar dengan Pemerhati Snapshot VLM 512px:
-    1. Jika kotak semak Captcha belum ditanda & pop-up belum terbuka -> klik kotak semak.
-    2. Jika pop-up gambar terbuka -> tunggu 1.5-2.5s, buat-buat klik 1-4 petak gambar
-       secara terus (tanpa Verify), tunggu 1-3s baru klik ikon telinga (audio).
-    3. Tunggu 1-3s sebelum muat turun audio, tunggu 1-3s lagi sebelum taip & Verify.
-    4. Ambil snapshot & teliti guna VLM: jika sudah hilang, terus tamat tanpa ulang 2-5 kali.
+    LLM-driven Audio CAPTCHA Solver (Fasa 3).
+    Uses VLM (X09) for visual state + LLM (X00) for action planning.
+    Falls back to legacy logic if LLM fails.
     """
-    print(f"[*] [PENYELESAI CAPTCHA] Menangani cabaran mod: {target_mode.upper()}...")
+    print(f"[*] [LLM CAPTCHA] Menangani cabaran mod: {target_mode.upper()}...")
+    
+    # Try LLM-based solver first
+    try:
+        return solve_captcha_with_llm(page, target_mode, max_attempts)
+    except Exception as e:
+        print(f"[!] LLM CAPTCHA solver failed, falling back to legacy: {e}")
+        # Fallback to legacy logic
+        return _solve_captcha_legacy(page, target_mode, max_attempts)
+
+
+def _solve_captcha_legacy(page, target_mode: str = "signup", max_attempts: int = 4) -> bool:
+    """
+    Legacy CAPTCHA solver (original hardcoded logic) - kept as fallback.
+    """
+    print(f"[*] [LEGACY CAPTCHA] Menangani cabaran mod: {target_mode.upper()}...")
 
     for attempt in range(1, max_attempts + 1):
         print(f"[*] Percubaan penyelesaian #{attempt}/{max_attempts}...")
@@ -424,7 +493,7 @@ def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 
                 chk = anchor_frame.locator("#recaptcha-anchor, .recaptcha-checkbox").first
                 if chk.is_visible(timeout=2500):
                     if chk.get_attribute("aria-checked") != "true":
-                        print(f"[*] Mengklik kotak semak Captcha ({target_mode})...")
+                        print(f"[*] Mengklik kotak semak Captcha ({target_mode})....")
                         chk.click(force=True)
                         human_delay(1.8, 3.0)
 

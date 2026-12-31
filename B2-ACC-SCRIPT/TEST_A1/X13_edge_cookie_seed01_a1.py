@@ -61,26 +61,35 @@ COOKIE_EDITOR_CRX_URL = (
 DEFAULT_TARGET_URL = "https://www.google.com/"
 
 EDGE_STEALTH_INIT_JS = """
-(() => {
-  try {
-    Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-  } catch (_) {}
-  try {
-    Object.defineProperty(navigator, 'language', { get: () => 'en-US' });
-    Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
-  } catch (_) {}
-  try {
-    if (!window.chrome) {
-      window.chrome = { runtime: {} };
-    }
-  } catch (_) {}
-})();
+// Stealth initialization script for Edge
+Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+Object.defineProperty(navigator, 'language', { get: () => 'en-US' });
+Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+if (!window.chrome) { window.chrome = { runtime: {} }; }
 """
 
+def resolve_cloudflare_turnstile_edge(page, max_retries: int = 10):
+    """Pemeriksaan dan klik cabaran Cloudflare Turnstile untuk Edge."""
+    for _ in range(max_retries):
+        try:
+            for frame in page.frames:
+                if "challenges.cloudflare.com" in frame.url or "turnstile" in frame.url:
+                    chk = frame.query_selector("input[type=checkbox], .ctp-checkbox-label, #challenge-stage")
+                    if chk:
+                        print("[*] [X13] Mengklik cabaran Cloudflare Turnstile...")
+                        chk.click()
+                        page.wait_for_timeout(3000)
 
-# -------------------------------------------------------------
-# Penyediaan Sambungan Cookie-Editor Tanpa Popup
-# -------------------------------------------------------------
+            content = page.content().lower()
+            if "just a moment" not in content and "attention required" not in content:
+                break
+        except Exception:
+            pass
+        page.wait_for_timeout(3000)
+
+
+
+
 def _ensure_cookie_editor_extension() -> Optional[Path]:
     manifest_path = COOKIE_EDITOR_EXT_DIR / "manifest.json"
     if manifest_path.exists():
@@ -343,6 +352,9 @@ def run_edge_cookie_seed(start_url: str = "") -> None:
 
         page = context.pages[0] if context.pages else context.new_page()
         page.goto(target_url, wait_until="domcontentloaded", timeout=45000)
+
+        # Check for Cloudflare Turnstile
+        resolve_cloudflare_turnstile_edge(page, max_retries=5)
 
         print("\nArahan terminal:")
         print("  [Enter] = Ambil JSON dari clipboard (klik ikon Extensions -> Cookie-Editor -> Export -> JSON)")
