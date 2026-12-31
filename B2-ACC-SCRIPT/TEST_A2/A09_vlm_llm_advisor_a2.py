@@ -4,7 +4,7 @@
 # MODUL : A09_vlm_llm_advisor_a2.py
 # FUNGSI:
 #   1. Membaca HF_TOKEN daripada /home/braderdin/stremio-sub-addon/.env.local.
-#   2. Pemerhati Visual VLM Cohere Aya Vision 32B (tanpa thinking, max_tokens=1024, dimensi
+#   2. Pemerhati Visual VLM Qwen3.5-4B (mod no_thinking, max_tokens=2500, dimensi
 #      mampatan jelas 512px) untuk memantau skrin pelayar pada peringkat kritikal:
 #      - Kemunculan & status penyelesaian Captcha (grid gambar vs audio)
 #      - Pengisian emel & tindak balas butang 'Get Started Free'
@@ -44,7 +44,7 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
 ENV_LOCAL_PATH = ROOT_DIR / ".env.local"
 MYT = timezone(timedelta(hours=8))
 
-VLM_MAX_TOKENS = 1024
+VLM_MAX_TOKENS = 2500
 VLM_TARGET_DIM_PX = 512
 LLM_MAX_TOKENS = 5000
 
@@ -82,7 +82,7 @@ TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
 from core_mini_engine.F01_hf_mini_space_guard import get_mini_space_guard
 from core_mini_engine.F02_hf_qwen35_llm_engine import get_mini_llm_engine
-from core.aya_vision_client import get_aya_vision_client
+from core_mini_engine.F03_hf_qwen35_vlm_auditor import get_mini_vlm_auditor
 
 
 def _ts_myt() -> str:
@@ -159,8 +159,8 @@ class B2VlmLlmObserver:
     def __init__(self) -> None:
         self.guard = get_mini_space_guard()
         self.llm = get_mini_llm_engine()
-        self.vlm = get_aya_vision_client()
-        self.enabled = bool(self.vlm.token)
+        self.vlm = get_mini_vlm_auditor()
+        self.enabled = bool(self.guard.hf_token)
 
     def _capture_and_observe_vlm(
         self,
@@ -171,10 +171,10 @@ class B2VlmLlmObserver:
         user_prompt: str,
     ) -> Dict[str, Any]:
         if not self.enabled:
-            return {"ok": False, "error": "COHERE_HF_TOKEN tiada dalam .env.local"}
+            return {"ok": False, "error": "HF_TOKEN tiada dalam .env.local"}
 
         t0 = time.perf_counter()
-        print(f"[{_ts_myt()}] [👁️ AYA VISION 512px] Memerhati peringkat '{stage_tag}' (tanpa thinking, max_tokens={VLM_MAX_TOKENS})...")
+        print(f"[{_ts_myt()}] [👁️ VLM 512px] Memerhati peringkat '{stage_tag}' (no_thinking, max_tokens={VLM_MAX_TOKENS})...")
         try:
             png_bytes = page.screenshot(type="png", full_page=False)
             res = self.vlm.analyze_single_image(
@@ -182,8 +182,7 @@ class B2VlmLlmObserver:
                 image_max_dim=VLM_TARGET_DIM_PX,
                 custom_prompt=user_prompt,
                 custom_system_prompt=system_prompt,
-                temperature=0.0,
-                json_mode=False,
+                temperature=0.10,
                 max_tokens=VLM_MAX_TOKENS,
             )
             elapsed = round(time.perf_counter() - t0, 2)
@@ -504,6 +503,6 @@ if __name__ == "__main__":
         "env_local_path": str(ENV_LOCAL_PATH),
         "hf_token_configured": obs.enabled,
         "space_id": obs.guard.space_id,
-        "vlm_config": {"provider": "core.aya_vision_client", "model": obs.vlm.default_config.model, "mode": "no_thinking", "max_tokens": VLM_MAX_TOKENS, "compress_px": VLM_TARGET_DIM_PX, "cred_source": obs.vlm.cred_source},
+        "vlm_config": {"mode": "no_thinking", "max_tokens": VLM_MAX_TOKENS, "compress_px": VLM_TARGET_DIM_PX},
         "llm_config": {"mode": "thinking", "max_tokens": LLM_MAX_TOKENS},
     }, indent=2, ensure_ascii=False))
