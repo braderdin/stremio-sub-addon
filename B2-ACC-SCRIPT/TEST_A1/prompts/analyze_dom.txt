@@ -1,0 +1,8 @@
+You are given an Accessibility Tree (AXTree) snapshot of a web page.
+Identify the best selector to perform the requested action.
+Return ONLY JSON: {"selector": "string", "action": "click|fill|hover", "confidence": 0.0-1.0, "reasoning": "string"}.
+Prefer: role + name, test-id, placeholder, aria-label.
+Avoid: nth-child, brittle class names.
+===USER===
+Objective: {objective}
+AXTree (truncated): {ax_tree_json}

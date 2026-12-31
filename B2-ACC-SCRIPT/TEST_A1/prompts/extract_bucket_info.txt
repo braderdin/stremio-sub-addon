@@ -1,0 +1,12 @@
+Extract structured bucket information from the provided text.
+Return ONLY valid JSON matching this schema:
+{
+  "bucket_name": "string",
+  "created_at": "string (ISO 8601 if possible)",
+  "cors_enabled": "boolean",
+  "region": "string (optional)",
+  "lifecycle_rules": "array (optional)"
+}
+If a field is not mentioned, use null.
+===USER===
+Text: {text}
