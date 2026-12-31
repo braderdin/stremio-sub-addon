@@ -6,7 +6,6 @@ import random
 import argparse
 import importlib
 from pathlib import Path
-from X00_llm_client_a1 import llm_get_selector_sync
 
 CURRENT_DIR = Path(__file__).resolve().parent
 PARENT_DIR = CURRENT_DIR.parent
@@ -43,34 +42,6 @@ def close_cookie_banner_if_present(page, human_delay=None) -> bool:
             continue
     return False
 
-
-
-def _llm_selector(page, objective: str, context: str, fallback_selectors: list, element_name: str):
-    """Get selector via LLM, fallback to hardcoded list. Raises if all fail."""
-    print(f"[*] [LLM] Minta selector untuk {element_name}...")
-    llm_selector, confidence, reasoning = llm_get_selector_sync(
-        page, objective=objective, context=context, max_nodes=150
-    )
-    if llm_selector and confidence > 0.5:
-        for frame in page.frames:
-            try:
-                loc = frame.locator(llm_selector).first
-                if loc.is_visible(timeout=2000):
-                    print(f"[✓] [LLM] {element_name}: {llm_selector} (conf: {confidence:.2f})")
-                    return loc, frame
-            except Exception:
-                continue
-        print(f"[!] [LLM] {element_name} selector not visible, fallback...")
-    for sel in fallback_selectors:
-        for frame in page.frames:
-            try:
-                loc = frame.locator(sel).first
-                if loc.is_visible(timeout=1000):
-                    print(f"[✓] [FALLBACK] {element_name}: {sel}")
-                    return loc, frame
-            except Exception:
-                continue
-    raise Exception(f"[{element_name}] All selectors failed. LLM: {llm_selector} (conf: {confidence}), Fallbacks: {fallback_selectors}")
 
 
 def _human_bezier_click(page, locator) -> bool:
@@ -134,13 +105,7 @@ def run_step04(page, bucket_name: str, human_delay, human_type):
 
     if not is_already_created:
         try:
-            bucket_locator, _ = _llm_selector(
-            page,
-            objective=f"Find the bucket row for '{bucket_name}'",
-            context="Backblaze buckets dashboard, need to locate specific bucket",
-            fallback_selectors=[f'.b2-bucket-bucket-name:has-text("{bucket_name}")', '.b2-bucket-bucket-name'],
-            element_name=f"bucket row ({bucket_name})"
-        )
+            bucket_locator = page.locator(f'.b2-bucket-bucket-name:has-text("{bucket_name}")').first
             is_already_created = bucket_locator.is_visible(timeout=2500)
         except Exception:
             pass
@@ -151,13 +116,7 @@ def run_step04(page, bucket_name: str, human_delay, human_type):
         # 2. Buka Modal Cipta Bucket
         print("[*] Membuka modal Create a Bucket...")
         close_cookie_banner_if_present(page)
-        create_modal_trigger, _ = _llm_selector(
-            page,
-            objective="Find the Create a Bucket button/link",
-            context="Backblaze buckets dashboard, need to open create bucket modal",
-            fallback_selectors=['#create-bucket-button:visible', 'a:visible:has-text("Create a Bucket")'],
-            element_name="Create Bucket trigger"
-        )
+        create_modal_trigger = page.locator('#create-bucket-button:visible, a:visible:has-text("Create a Bucket")').first
         try:
             create_modal_trigger.wait_for(state="visible", timeout=10000)
         except Exception:
@@ -168,13 +127,7 @@ def run_step04(page, bucket_name: str, human_delay, human_type):
         _smart_pause(0.8, 1.8)
 
         # 3. Masukkan Nama Bucket (jika pop-up Resource Center / Welcome menghalang, VLM tutup X & klik semula)
-        bucket_input, _ = _llm_selector(
-            page,
-            objective="Find the bucket name input field in create bucket modal",
-            context="Backblaze create bucket modal open, need to enter bucket name",
-            fallback_selectors=['#create_bucket_name:visible', 'input[name="bucketName"]:visible'],
-            element_name="bucket name input"
-        )
+        bucket_input = page.locator('#create_bucket_name:visible, input[name="bucketName"]:visible').first
         try:
             bucket_input.wait_for(state="visible", timeout=4500)
         except Exception:
@@ -188,37 +141,19 @@ def run_step04(page, bucket_name: str, human_delay, human_type):
 
         # 4. Pilih Private Bucket
         print("[*] Memilih status bucket: Private...")
-        private_radio, _ = _llm_selector(
-            page,
-            objective="Find the Private bucket type radio button",
-            context="Backblaze create bucket modal, need to select Private bucket type",
-            fallback_selectors=['#create-bucket-type-private', 'input[type="radio"][value="allPrivate"]'],
-            element_name="Private radio"
-        )
+        private_radio = page.locator('#create-bucket-type-private, input[type="radio"][value="allPrivate"]').first
         try:
             if not private_radio.is_checked():
                 private_radio.check(force=True)
         except Exception:
-            lbl, _ = _llm_selector(
-                page,
-                objective="Find the Private label to click",
-                context="Backblaze create bucket modal, radio not directly clickable, click label",
-                fallback_selectors=['label:visible:has-text("Private")'],
-                element_name="Private label"
-            )
+            lbl = page.locator('label:visible:has-text("Private")').first
             _human_bezier_click(page, lbl)
         _smart_pause(0.6, 1.4)
 
         # 5. Hantar Borang Cipta Bucket (#createBucket)
         print("[*] Menghantar borang cipta bucket (#createBucket)...")
         close_cookie_banner_if_present(page)
-        submit_bucket_btn, _ = _llm_selector(
-            page,
-            objective="Find the Create Bucket submit button",
-            context="Backblaze create bucket modal, all fields filled, need to submit",
-            fallback_selectors=['#createBucket', 'input[value="Create a Bucket"]'],
-            element_name="Create Bucket submit"
-        )
+        submit_bucket_btn = page.locator('#createBucket, input[value="Create a Bucket"]').first
         submit_bucket_btn.wait_for(state="attached", timeout=10000)
         _human_bezier_click(page, submit_bucket_btn)
 
@@ -294,53 +229,23 @@ def run_step04(page, bucket_name: str, human_delay, human_type):
     # 7. Tetapkan CORS Rules (Share All + Both)
     print("[*] Membuka dialog CORS Rules...")
     close_cookie_banner_if_present(page)
-    cors_link, _ = _llm_selector(
-        page,
-        objective=f"Find the CORS rules link for bucket '{bucket_name}'",
-        context="Backblaze buckets dashboard, need to open CORS configuration",
-        fallback_selectors=[f'a[data-cors-rules-bucket-name="{bucket_name}"]:visible'],
-        element_name="CORS rules link"
-    )
+    cors_link = page.locator(f'a[data-cors-rules-bucket-name="{bucket_name}"]:visible').first
     if not cors_link.is_visible(timeout=2500):
-        cors_link, _ = _llm_selector(
-            page,
-            objective=f"Find the CORS rules link for bucket '{bucket_name}' (fallback)",
-            context="Backblaze buckets dashboard, alternative CORS link location",
-            fallback_selectors=['div.b2-overview a[data-cors-rules]:visible'],
-            element_name="CORS rules link (fallback)"
-        )
+        cors_link = page.locator("div.b2-overview a[data-cors-rules]:visible").first
     if not cors_link.is_visible(timeout=2500):
-        cors_link, _ = _llm_selector(
-            page,
-            objective="Find any visible CORS rules link",
-            context="Backblaze buckets dashboard, generic CORS link",
-            fallback_selectors=['a[data-cors-rules]:visible'],
-            element_name="CORS rules link (generic)"
-        )
+        cors_link = page.locator("a[data-cors-rules]:visible").first
 
     cors_link.wait_for(state="visible", timeout=12000)
     _human_bezier_click(page, cors_link)
     _smart_pause(0.8, 1.8)
 
     print("[*] Menandakan: Share everything in this bucket with every origin...")
-    share_all_radio, _ = _llm_selector(
-        page,
-        objective="Find the 'Share All' CORS option radio",
-        context="Backblaze CORS configuration, need to select Share All",
-        fallback_selectors=['#cors_option_all', 'input[type="radio"][value="all"]'],
-        element_name="Share All CORS radio"
-    )
+    share_all_radio = page.locator('#cors_option_all, input[type="radio"][value="all"]').first
     share_all_radio.wait_for(state="attached", timeout=10000)
     share_all_radio.check(force=True)
     _smart_pause(0.6, 1.3)
 
-    both_api_radio, _ = _llm_selector(
-        page,
-        objective="Find the 'Both API' CORS option radio",
-        context="Backblaze CORS configuration, need to select Both API",
-        fallback_selectors=['#cors_api_option_both', 'input[type="radio"][value="both"]'],
-        element_name="Both API CORS radio"
-    )
+    both_api_radio = page.locator('#cors_api_option_both, input[type="radio"][value="both"]').first
     if both_api_radio.is_visible(timeout=2500):
         both_api_radio.check(force=True)
         print("[✓] Pilihan API: Both (S3 & B2 Native) ditanda.")
@@ -348,13 +253,7 @@ def run_step04(page, bucket_name: str, human_delay, human_type):
 
     print("[*] Menghantar kemas kini CORS Rules (#UpdateCorsRules)...")
     close_cookie_banner_if_present(page)
-    update_cors_btn, _ = _llm_selector(
-        page,
-        objective="Find the Update CORS Rules submit button",
-        context="Backblaze CORS configuration, all options selected, need to save",
-        fallback_selectors=['#UpdateCorsRules', 'input[value="Update CORS Rules"]'],
-        element_name="Update CORS Rules button"
-    )
+    update_cors_btn = page.locator('#UpdateCorsRules, input[value="Update CORS Rules"]').first
     _human_bezier_click(page, update_cors_btn)
 
     try:

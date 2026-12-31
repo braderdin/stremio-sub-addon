@@ -46,26 +46,28 @@ camoufox_seed = importlib.import_module("X12_camoufox_cookie_seed_a1")
 
 def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 4) -> bool:
     """
-    V7 CAPTCHA Solver dengan LLM DOM Fallback:
-    - Gunakan V7 legacy solver (audio STT + VLM verify) sebagai utama (proven working)
-    - Jika gagal, fallback ke LLM DOM planner (smart AXTree + VLM + LLM planning)
+    V7 CAPTCHA Solver dengan Smart LLM Fallback:
+    - Percubaan 1: V7 legacy solver (audio STT + VLM verify)
+    - Jika percubaan 1 gagal: Gunakan LLM DOM planner untuk lapisan seterusnya
+    - Setiap klik CAPTCHA ada delay dinamik 1-3 saat
+    - VLM dipanggil sequential dengan delay yang mencukupi
     """
-    print(f"[*] [V7 CAPTCHA] Menangani cabaran mod: {target_mode.upper()}...")
+    print(f"[*] [SMART CAPTCHA] Menangani cabaran mod: {target_mode.upper()}...")
 
-    # Try V7 legacy solver first (proven working from TEST_V7)
+    # Try V7 legacy solver for FIRST ATTEMPT only
     try:
-        result = _solve_captcha_v7_legacy(page, target_mode, max_attempts)
+        result = _solve_captcha_v7_legacy(page, target_mode, max_attempts=1)
         if result:
             return True
-        print("[!] V7 legacy solver returned False, trying LLM DOM fallback...")
+        print("[!] Percubaan pertama V7 gagal, beralih ke Smart LLM Fallback untuk lapisan seterusnya...")
     except Exception as e:
-        print(f"[!] V7 solver failed with exception, trying LLM fallback: {e}")
+        print(f"[!] V7 solver exception pada percubaan pertama, beralih ke LLM: {e}")
 
-    # Fallback to LLM DOM planner (smart mechanism)
+    # Smart LLM DOM Fallback untuk lapisan captcha yang tinggal
     try:
-        return solve_captcha_with_llm_dom(page, target_mode, max_attempts)
+        return solve_captcha_with_llm_dom(page, target_mode, max_attempts - 1)
     except Exception as e:
-        print(f"[!] LLM DOM fallback also failed: {e}")
+        print(f"[!] LLM DOM fallback failed: {e}")
         return False
 
 
@@ -106,7 +108,7 @@ def _solve_captcha_v7_legacy(page, target_mode: str = "signup", max_attempts: in
                     if chk.get_attribute("aria-checked") != "true":
                         print(f"[*] Mengklik kotak semak Captcha ({target_mode})...")
                         chk.click(force=True)
-                        human_delay(1.8, 3.0)
+                        captcha_click_delay(1.5, 3.0)
 
                     if chk.get_attribute("aria-checked") == "true":
                         print(f"[✓] Kotak semak {target_mode} disahkan hijau!")
@@ -151,7 +153,6 @@ def _solve_captcha_v7_legacy(page, target_mode: str = "signup", max_attempts: in
                 tiles = bframe.locator("td.rc-imageselect-tile")
                 tile_count = tiles.count()
                 if tile_count > 0:
-                    human_delay(1.5, 2.5)
                     pick_n = min(tile_count, random.randint(1, 4))
                     chosen_tiles = random.sample(range(tile_count), pick_n)
                     print(f"[*] Pop-up gambar dikesan — buat-buat klik {pick_n} petak gambar (tanpa Verify)...")
@@ -160,32 +161,32 @@ def _solve_captcha_v7_legacy(page, target_mode: str = "signup", max_attempts: in
                             t_loc = tiles.nth(t_idx)
                             if t_loc.is_visible(timeout=1000):
                                 t_loc.click(force=True)
-                                time.sleep(random.uniform(0.35, 0.85))
+                                captcha_click_delay(0.35, 0.85)
                         except Exception:
                             continue
-
-                print("[*] Menunggu 1-3 saat sebelum klik ikon telinga (audio)...")
-                human_delay(1.0, 3.0)
+                    # HANYA selepas klik gambar (solve sebenar) baru delay 1-3 saat
+                    print("[*] Menunggu 1-3 saat selepas klik gambar sebelum klik ikon telinga (audio)...")
+                    captcha_click_delay(1.0, 3.0)
 
                 audio_btn = bframe.locator("#recaptcha-audio-button").first
                 if audio_btn.is_visible(timeout=5000):
                     print("[*] Menekan butang audio reCAPTCHA (ikon fon kepala)...")
                     audio_btn.click(force=True)
-                    human_delay(1.0, 3.0)
+                    captcha_click_delay(1.0, 3.0)
 
             dos_err = bframe.locator(".rc-doscaptcha-header, .rc-audiochallenge-error-message").first
             if dos_err.is_visible(timeout=1500):
                 print("[!] Google mengehadkan audio ('automated queries'). Bertenang seketika...")
-                human_delay(5.0, 8.0)
+                captcha_click_delay(5.0, 8.0)
                 reload_btn = bframe.locator("#recaptcha-reload-button").first
                 if reload_btn.is_visible(timeout=2000):
                     reload_btn.click(force=True)
-                    human_delay(1.5, 3.0)
+                    captcha_click_delay(1.5, 3.0)
                 continue
 
             # 5. Tunggu 1-3 saat sebelum muat turun audio MP3
             print("[*] Menunggu 1-3 saat sebelum memuat turun audio...")
-            human_delay(1.0, 3.0)
+            captcha_click_delay(1.0, 3.0)
 
             audio_url = None
             audio_el = bframe.locator(".rc-audiochallenge-tdownload-link, a[href*='payload/audio.mp3'], a[href*='audio']").first
@@ -222,17 +223,17 @@ def _solve_captcha_v7_legacy(page, target_mode: str = "signup", max_attempts: in
 
                     # 6. Tunggu 1-3 saat lagi sebelum menaip & Verify
                     print("[*] Menunggu 1-3 saat sebelum menaip jawapan audio...")
-                    human_delay(1.0, 3.0)
+                    captcha_click_delay(1.0, 3.0)
 
                     resp_input = bframe.locator("#audio-response").first
                     if resp_input.is_visible(timeout=3000):
                         resp_input.fill(transcribed_text)
-                        human_delay(0.8, 1.8)
+                        captcha_click_delay(0.8, 1.8)
                         bframe.locator("#recaptcha-verify-button").first.click(force=True)
-                        human_delay(1.5, 2.5)
+                        captcha_click_delay(1.5, 2.5)
 
                         # [EDGE FIX] Tunggu 2-4 saat untuk reCAPTCHA proses token & tutup popup SEBELUM VLM snapshot
-                        human_delay(2.0, 4.0)
+                        captcha_click_delay(2.0, 4.0)
 
                         # [EDGE FIX] Wait eksplisit untuk bframe audio hilang dari DOM (maks 5 saat)
                         for _ in range(10):
@@ -258,6 +259,11 @@ def _solve_captcha_v7_legacy(page, target_mode: str = "signup", max_attempts: in
     return False
 
 def human_delay(min_s: float = 1.5, max_s: float = 4.5):
+    time.sleep(random.uniform(min_s, max_s))
+
+
+def captcha_click_delay(min_s: float = 1.0, max_s: float = 3.0):
+    """Delay dinamik 1-3 saat untuk semua klik CAPTCHA - elak bertembung dalam step yang sama."""
     time.sleep(random.uniform(min_s, max_s))
 
 
@@ -411,12 +417,15 @@ def _verify_captcha_cleared_with_vlm(page, target_mode: str, attempt: int) -> bo
         apply_recaptcha_token_to_page(page, token)
         return True
 
-    # [EDGE FIX] Wait eksplisit untuk bframe audio benar-benar hilang dari DOM (maks 5 saat)
+    # [EDGE FIX] Wait eksplisit untuk bframe audio benar-benar hilang dari DOM (maks 8 saat)
     # sebelum panggil VLM - elak snapshot ambil semasa popup masih dalam transisi
-    for _ in range(10):
+    for _ in range(16):
         if not _is_captcha_popup_visible_dom(page):
             break
         time.sleep(0.5)
+    
+    # [CRITICAL] Tambah delay 2-4 saat SEBELUM panggil VLM untuk elak engine jem
+    captcha_click_delay(2.0, 4.0)
     
     # Re-check DOM after wait
     dom_popup_open = _is_captcha_popup_visible_dom(page)
@@ -451,7 +460,8 @@ def _verify_captcha_cleared_with_vlm(page, target_mode: str, attempt: int) -> bo
                 # Jika token wujud, DOM popup tertutup, tapi VLM nampak state lama
                 if p_state == "CAPTCHA_AUDIO_OPEN" and token and not dom_popup_open:
                     print(f"[⚠] [EDGE FIX] False positive CAPTCHA_AUDIO_OPEN dikesan - token ada, DOM bersih. Retry VLM sekali...")
-                    time.sleep(1.5)  # Tunggu sebentar untuk state stabil
+                    # Tunggu 2-3 saat untuk state stabil sebelum retry VLM
+                    captcha_click_delay(2.0, 3.0)
                     vlm_res2 = observer.inspect_captcha_screen(
                         page,
                         context_note=f"mode={target_mode}, post_audio_attempt={attempt}, retry_after_false_positive"
@@ -487,16 +497,19 @@ def solve_captcha_with_llm_dom(page, target_mode: str = "signup", max_attempts: 
     """
     Smart LLM DOM-based CAPTCHA Solver (Fallback).
     Uses VLM visual report + AXTree + LLM planner to decide actions.
+    Setiap klik CAPTCHA ada delay dinamik 1-3 saat, VLM sequential dengan delay.
     """
-    print(f"[*] [LLM DOM CAPTCHA] Menangani cabaran mod: {target_mode.upper()} (fallback)...")
+    print(f"[*] [LLM DOM CAPTCHA] Menangani cabaran mod: {target_mode.upper()} (smart fallback)...")
 
     for attempt in range(1, max_attempts + 1):
         print(f"[*] Percubaan penyelesaian LLM DOM #{attempt}/{max_attempts}...")
 
-        # 1. Get VLM visual report
+        # 1. Get VLM visual report dengan delay sebelum panggil
         observer = b2_advisor.get_b2_observer()
         vlm_report = {"ok": False, "data": {}}
         if observer.enabled:
+            # Delay sebelum VLM untuk elak engine jem
+            captcha_click_delay(1.0, 2.0)
             vlm_report = observer.inspect_captcha_screen(
                 page,
                 context_note=f"mode={target_mode}, attempt={attempt}, fallback=llm_dom"
@@ -506,7 +519,7 @@ def solve_captcha_with_llm_dom(page, target_mode: str = "signup", max_attempts: 
         ax_tree = capture_axtree(page, max_nodes=150)
         if not ax_tree:
             print("[!] AXTree capture failed, waiting...")
-            human_delay(2.0, 4.0)
+            captcha_click_delay(2.0, 4.0)
             continue
 
         # 3. Ask LLM for next action using captcha_planner prompt
@@ -539,25 +552,26 @@ def solve_captcha_with_llm_dom(page, target_mode: str = "signup", max_attempts: 
             success = _execute_llm_dom_action(page, action, selector or "", value or "", target_mode)
             if not success:
                 print(f"[!] LLM DOM action '{action}' failed, retrying...")
-                human_delay(2.0, 4.0)
+                captcha_click_delay(2.0, 4.0)
                 continue
 
-            human_delay(2.0, 4.0)
+            # Delay selepas action sebelum verify VLM
+            captcha_click_delay(2.0, 4.0)
 
-            # 5. Verify with VLM
+            # 5. Verify with VLM (sudah ada delay dalam _verify_captcha_cleared_with_vlm)
             if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
                 print(f"[✓] [LLM DOM CAPTCHA] Berjaya disahkan selesai pada cubaan #{attempt}")
                 return True
 
         except Exception as e:
             print(f"[!] LLM DOM planner error: {e}")
-            human_delay(2.0, 4.0)
+            captcha_click_delay(2.0, 4.0)
 
     return False
 
 
 def _execute_llm_dom_action(page, action: str, selector: str, value: str, target_mode: str) -> bool:
-    """Execute CAPTCHA action suggested by LLM DOM planner."""
+    """Execute CAPTCHA action suggested by LLM DOM planner. Semua klik CAPTCHA guna captcha_click_delay."""
     try:
         # Find bframe for CAPTCHA actions
         bframe = None
@@ -574,14 +588,14 @@ def _execute_llm_dom_action(page, action: str, selector: str, value: str, target
             if loc.is_visible(timeout=3000):
                 if loc.get_attribute("aria-checked") != "true":
                     loc.click(force=True)
-                    human_delay(1.8, 3.0)
+                    captcha_click_delay(1.5, 3.0)
                 return True
 
         elif action == "click_audio_button" and selector:
             loc = target_frame.locator(selector).first
             if loc.is_visible(timeout=5000):
                 loc.click(force=True)
-                human_delay(1.0, 3.0)
+                captcha_click_delay(1.0, 3.0)
                 return True
 
         elif action == "click_image_tile" and selector:
@@ -593,10 +607,10 @@ def _execute_llm_dom_action(page, action: str, selector: str, value: str, target
                 for t_idx in chosen:
                     try:
                         tiles.nth(t_idx).click(force=True)
-                        time.sleep(random.uniform(0.35, 0.85))
+                        captcha_click_delay(0.35, 0.85)
                     except Exception:
                         continue
-                human_delay(1.0, 3.0)
+                captcha_click_delay(1.0, 3.0)
                 return True
 
         elif action == "download_audio" and selector:
@@ -633,27 +647,27 @@ def _execute_llm_dom_action(page, action: str, selector: str, value: str, target
             resp_input = target_frame.locator("#audio-response").first
             if resp_input.is_visible(timeout=3000):
                 resp_input.fill(value)
-                human_delay(0.8, 1.8)
+                captcha_click_delay(0.8, 1.8)
                 target_frame.locator("#recaptcha-verify-button").first.click(force=True)
-                human_delay(1.5, 2.5)
+                captcha_click_delay(1.5, 2.5)
                 return True
 
         elif action == "click_verify" and selector:
             loc = target_frame.locator(selector).first
             if loc.is_visible(timeout=3000):
                 loc.click(force=True)
-                human_delay(1.5, 2.5)
+                captcha_click_delay(1.5, 2.5)
                 return True
 
         elif action == "click_reload" and selector:
             loc = target_frame.locator(selector).first
             if loc.is_visible(timeout=3000):
                 loc.click(force=True)
-                human_delay(1.5, 3.0)
+                captcha_click_delay(1.5, 3.0)
                 return True
 
         elif action == "wait":
-            human_delay(2.0, 4.0)
+            captcha_click_delay(2.0, 4.0)
             return True
 
     except Exception as e:
@@ -841,7 +855,112 @@ def run_step01_chromium(target_email: str) -> bool:
 
             print("[*] Menekan butang 'Get Started Free'...")
             submit_btn.click()
-            human_delay(2.5, 4.0)
+            human_delay(1.5, 2.5)
+
+            # ===== PRIORITI UTAMA: CAPTCHA DAHULU, VERIFY KEMUDIAN =====
+            print("[*] [CAPTCHA FIRST] Semak captcha segera selepas klik submit...")
+            
+            # Check captcha DOM segera (instant)
+            captcha_detected = False
+            try:
+                # Check #emailRecaptcha (form captcha)
+                if page.locator("#emailRecaptcha").is_visible(timeout=1000):
+                    print("[!] Captcha borang (#emailRecaptcha) aktif! Menyelesaikan...")
+                    captcha_detected = True
+                # Check reCAPTCHA popup/bframe
+                elif page.locator(".rc-imageselect, .rc-audiochallenge, #recaptcha-anchor").first.is_visible(timeout=1000):
+                    print("[!] reCAPTCHA popup dikesan! Menyelesaikan...")
+                    captcha_detected = True
+                # Check security check gate
+                elif "security check" in page.title().lower() or "not so fast" in page.content().lower():
+                    print("[!] Security Check gate dikesan! Menyelesaikan...")
+                    captcha_detected = True
+                    solve_captcha_target(page, target_mode="gate")
+                    human_delay(1.5, 3.0)
+            except Exception:
+                pass
+            
+            # Jika captcha dikesan, solve SEGERA (LLM primary via solve_captcha_target)
+            if captcha_detected:
+                solve_captcha_target(page, target_mode="signup")
+                human_delay(1.5, 3.0)
+            
+            # ===== VERIFY SUBMIT: URL CHECK SAHAJA (tiada VLM) =====
+            print("[*] [VERIFY] Memantau URL untuk thank-you page...")
+            submit_success = False
+            
+            # Monitor URL untuk 10 saat
+            for _ in range(10):
+                time.sleep(1.0)
+                curr_url = page.url.lower()
+                if "sign-up-thank-you" in curr_url:
+                    print("[✓] URL berubah ke thank-you page - submit berjaya!")
+                    submit_success = True
+                    break
+            
+            # Jika belum berjaya, cek butang submit masih ada (click failed)
+            if not submit_success:
+                try:
+                    if submit_btn.is_visible(timeout=500):
+                        print("[⚠] Butang submit masih kelihatan - klik mungkin tidak berjaya. Klik semula...")
+                        submit_btn.click(force=True)
+                        human_delay(2.0, 3.0)
+                        
+                        # Monitor URL lagi 5 saat
+                        for _ in range(5):
+                            time.sleep(1.0)
+                            curr_url = page.url.lower()
+                            if "sign-up-thank-you" in curr_url:
+                                print("[✓] URL berubah ke thank-you page - submit berjaya!")
+                                submit_success = True
+                                break
+                except Exception:
+                    pass
+            
+            # Jika masih gagal, refresh sekali + re-enter email + retry
+            if not submit_success:
+                print("[!] Submit gagal. Refresh page, masukkan email semula, retry sekali...")
+                try:
+                    page.reload(wait_until="domcontentloaded", timeout=30000)
+                    human_delay(2.0, 3.0)
+                    
+                    # Re-enter email
+                    email_locator = page.locator('input[type="email"], input[name="email"], input[id*="email" i]').first
+                    if email_locator.is_visible(timeout=5000):
+                        email_locator.fill("")
+                        human_delay(0.5, 1.0)
+                        robust_human_type(email_locator, page, target_email)
+                        human_delay(1.0, 2.0)
+                        
+                        # Check captcha sebelum klik
+                        if page.locator("#emailRecaptcha").is_visible(timeout=1000):
+                            print("[!] Captcha aktif selepas refresh! Menyelesaikan...")
+                            solve_captcha_target(page, target_mode="signup")
+                            human_delay(1.5, 3.0)
+                        
+                        # Re-get submit button
+                        submit_btn = page.locator('button:has-text("Get Started Free"), input[value="Get Started Free"], button#form-submit').first
+                        if not submit_btn.is_visible():
+                            submit_btn = page.locator('button:has-text("Get Started Free"), input[value="Get Started Free"]').first
+                        
+                        print("[*] [RETRY] Klik submit selepas refresh...")
+                        submit_btn.click(force=True)
+                        human_delay(2.0, 3.0)
+                        
+                        # Monitor URL 8 saat
+                        for _ in range(8):
+                            time.sleep(1.0)
+                            curr_url = page.url.lower()
+                            if "sign-up-thank-you" in curr_url:
+                                print("[✓] URL berubah ke thank-you page - submit berjaya!")
+                                submit_success = True
+                                break
+                except Exception as refresh_exc:
+                    print(f"[*] Refresh/retry failed: {refresh_exc}")
+            
+            # Final check - if still not thank-you, continue monitoring in watchdog loop
+            if not submit_success:
+                print("[⚠] Belum tiba thank-you page. Akan dipantau dalam watchdog loop...")
 
             print("[*] Memantau proses pendaftaran sehingga tiba di 'sign-up-thank-you' (had 180 saat)...")
             start_watchdog = time.time()

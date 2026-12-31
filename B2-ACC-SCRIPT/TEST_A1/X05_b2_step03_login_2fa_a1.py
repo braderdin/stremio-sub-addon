@@ -6,7 +6,6 @@ import random
 import argparse
 import importlib
 from pathlib import Path
-from X00_llm_client_a1 import llm_get_selector_sync
 
 CURRENT_DIR = Path(__file__).resolve().parent           # .../B2-ACC-SCRIPT/TEST_A1
 PARENT_DIR = CURRENT_DIR.parent                         # .../B2-ACC-SCRIPT
@@ -73,11 +72,11 @@ def _human_bezier_click(page, locator) -> bool:
         return False
 
 
-
 def _llm_selector(page, objective: str, context: str, fallback_selectors: list, element_name: str):
     """Get selector via LLM, fallback to hardcoded list. Raises if all fail."""
     print(f"[*] [LLM] Minta selector untuk {element_name}...")
-    llm_selector, confidence, reasoning = llm_get_selector_sync(
+    llm_client = importlib.import_module("X00_llm_client_a1")
+    llm_selector, confidence, reasoning = llm_client.llm_get_selector_sync(
         page, objective=objective, context=context, max_nodes=150
     )
     if llm_selector and confidence > 0.5:
@@ -90,7 +89,6 @@ def _llm_selector(page, objective: str, context: str, fallback_selectors: list, 
             except Exception:
                 continue
         print(f"[!] [LLM] {element_name} selector not visible, fallback...")
-    # Fallback
     for sel in fallback_selectors:
         for frame in page.frames:
             try:
@@ -100,7 +98,6 @@ def _llm_selector(page, objective: str, context: str, fallback_selectors: list, 
                     return loc, frame
             except Exception:
                 continue
-    # All failed - raise with context
     raise Exception(f"[{element_name}] All selectors failed. LLM: {llm_selector} (conf: {confidence}), Fallbacks: {fallback_selectors}")
 
 
@@ -187,9 +184,15 @@ def run_step03(page, target_email: str, b2_password: str, email_handler, human_d
             time.sleep(0.25)
         return False
 
-    # 2. Klik Butang 'Next' dengan pengesahan peralihan pantas ke kotak kata laluan (Hardcoded selector seperti V7)
+    # 2. Klik Butang 'Next' dengan pengesahan peralihan pantas ke kotak kata laluan (Guna LLM untuk pantas)
     pass_field = page.locator('input[type="password"]:not(.hidden-password-field):visible, input#password-field:visible, input[name*="password" i]:visible').first
-    next_btn = page.locator('button:visible:has-text("Next"), #submit-button:visible, input[type="submit"]:visible').first
+    next_btn, _ = _llm_selector(
+        page,
+        objective="Find the Next button to proceed to password entry",
+        context="Backblaze sign-in page, email entered, need to click Next",
+        fallback_selectors=['button:visible:has-text("Next"), #submit-button:visible, input[type="submit"]:visible'],
+        element_name="Next button"
+    )
 
     if not pass_field.is_visible(timeout=400) and next_btn.is_visible(timeout=4000):
         print("[*] Mengklik butang 'Next'...")
@@ -217,8 +220,14 @@ def run_step03(page, target_email: str, b2_password: str, email_handler, human_d
     human_type(pass_field, b2_password)
     _smart_pause(0.35, 0.75)
 
-    # 4. Klik Log Masuk (Sign In) & kesan kotak 2FA atau papan pemuka segera (Hardcoded selector seperti V7)
-    signin_btn = page.locator('button:visible:has-text("Sign in"), button:visible:has-text("Sign In"), #submit-button:visible').first
+    # 4. Klik Log Masuk (Sign In) & kesan kotak 2FA atau papan pemuka segera (Guna LLM untuk pantas)
+    signin_btn, _ = _llm_selector(
+        page,
+        objective="Find the Sign In button to submit password",
+        context="Backblaze sign-in page, password entered, need to click Sign In",
+        fallback_selectors=['button:visible:has-text("Sign in"), button:visible:has-text("Sign In"), #submit-button:visible'],
+        element_name="Sign In button"
+    )
     print("[*] Mengklik butang 'Sign In'...")
     _human_bezier_click(page, signin_btn)
     code_probe = page.locator('input[name="code"]:visible, input[id*="code" i]:visible, input[autocomplete="one-time-code"]:visible').first

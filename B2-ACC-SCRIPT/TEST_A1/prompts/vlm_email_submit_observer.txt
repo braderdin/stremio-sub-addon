@@ -11,8 +11,22 @@ Inspect the screenshot carefully and respond ONLY with valid JSON containing key
 "recommended_action" (string).
 ===USER===
 Inspect this Backblaze sign-up screen for email '{target_email}'.
-Look closely at the main heading and URL/content:
-(1) If the page shows 'Thank You' or 'check your inbox' or 'sent an activation email', set page_state='SIGNUP_THANK_YOU_REACHED' and thank_you_reached=true (even if the email address is displayed on screen).
-(2) Only set EMAIL_VALIDATION_ERROR if an explicit red error message like 'Please enter a valid email address' is shown next to an input box.
-(3) Check if an unsolved reCAPTCHA popup or checkbox is blocking submission, or if clicking 'Get Started Free' had no effect.
+Look closely at the main heading, URL, and page content:
+
+CRITICAL RULES FOR SIGNUP_THANK_YOU_REACHED (must meet AT LEAST ONE):
+- URL contains "sign-up-thank-you" or "thank-you" in address bar
+- Main heading clearly says "Thank You" or "Thanks for signing up" (NOT "check your inbox")
+- Page shows "Your account has been created" or "Welcome to Backblaze" confirmation
+
+DO NOT SET SIGNUP_THANK_YOU_REACHED for:
+- "check your inbox" / "check your email" / "sent an activation email" messages
+- These appear on the SIGN-UP PAGE after clicking submit, NOT the thank-you page
+- Email address still visible in input box = still on sign-up page
+
+OTHER STATES:
+(2) EMAIL_VALIDATION_ERROR: Only if explicit red error like 'Please enter a valid email address' next to input box.
+(3) CAPTCHA_BLOCKING_SUBMIT: Unsolved reCAPTCHA popup/checkbox visible blocking submission.
+(4) SUBMIT_UNRESPONSIVE_FORM_STILL_OPEN: Clicked 'Get Started Free' but form still visible, button clickable, no redirect.
+(5) SECURITY_CHECK_GATE: "Security Check" / "Not so fast" page from Cloudflare/Backblaze.
+
 Return strict JSON only.

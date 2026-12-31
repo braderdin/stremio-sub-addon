@@ -6,7 +6,6 @@ import random
 import argparse
 import importlib
 from pathlib import Path
-from X00_llm_client_a1 import llm_get_selector_sync
 
 # -------------------------------------------------------------
 # Penyelarasan Laluan Direktori (sys.path)
@@ -47,34 +46,6 @@ def dismiss_cookie_banner_smart(page, human_delay=None) -> bool:
             continue
     return False
 
-
-
-def _llm_selector(page, objective: str, context: str, fallback_selectors: list, element_name: str):
-    """Get selector via LLM, fallback to hardcoded list. Raises if all fail."""
-    print(f"[*] [LLM] Minta selector untuk {element_name}...")
-    llm_selector, confidence, reasoning = llm_get_selector_sync(
-        page, objective=objective, context=context, max_nodes=150
-    )
-    if llm_selector and confidence > 0.5:
-        for frame in page.frames:
-            try:
-                loc = frame.locator(llm_selector).first
-                if loc.is_visible(timeout=2000):
-                    print(f"[✓] [LLM] {element_name}: {llm_selector} (conf: {confidence:.2f})")
-                    return loc, frame
-            except Exception:
-                continue
-        print(f"[!] [LLM] {element_name} selector not visible, fallback...")
-    for sel in fallback_selectors:
-        for frame in page.frames:
-            try:
-                loc = frame.locator(sel).first
-                if loc.is_visible(timeout=1000):
-                    print(f"[✓] [FALLBACK] {element_name}: {sel}")
-                    return loc, frame
-            except Exception:
-                continue
-    raise Exception(f"[{element_name}] All selectors failed. LLM: {llm_selector} (conf: {confidence}), Fallbacks: {fallback_selectors}")
 
 
 def _organic_move_and_click(page, locator, human_delay) -> bool:
