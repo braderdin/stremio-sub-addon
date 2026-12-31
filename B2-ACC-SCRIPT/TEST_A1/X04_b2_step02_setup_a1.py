@@ -6,6 +6,7 @@ import random
 import argparse
 import importlib
 from pathlib import Path
+from X00_llm_client_a1 import llm_get_selector_sync
 
 # -------------------------------------------------------------
 # Penyelarasan Laluan Direktori (sys.path)
@@ -45,6 +46,35 @@ def dismiss_cookie_banner_smart(page, human_delay=None) -> bool:
         except Exception:
             continue
     return False
+
+
+
+def _llm_selector(page, objective: str, context: str, fallback_selectors: list, element_name: str):
+    """Get selector via LLM, fallback to hardcoded list. Raises if all fail."""
+    print(f"[*] [LLM] Minta selector untuk {element_name}...")
+    llm_selector, confidence, reasoning = llm_get_selector_sync(
+        page, objective=objective, context=context, max_nodes=150
+    )
+    if llm_selector and confidence > 0.5:
+        for frame in page.frames:
+            try:
+                loc = frame.locator(llm_selector).first
+                if loc.is_visible(timeout=2000):
+                    print(f"[✓] [LLM] {element_name}: {llm_selector} (conf: {confidence:.2f})")
+                    return loc, frame
+            except Exception:
+                continue
+        print(f"[!] [LLM] {element_name} selector not visible, fallback...")
+    for sel in fallback_selectors:
+        for frame in page.frames:
+            try:
+                loc = frame.locator(sel).first
+                if loc.is_visible(timeout=1000):
+                    print(f"[✓] [FALLBACK] {element_name}: {sel}")
+                    return loc, frame
+            except Exception:
+                continue
+    raise Exception(f"[{element_name}] All selectors failed. LLM: {llm_selector} (conf: {confidence}), Fallbacks: {fallback_selectors}")
 
 
 def _organic_move_and_click(page, locator, human_delay) -> bool:
@@ -130,7 +160,13 @@ def _clear_post_email_captcha_layers(target_page, observer, resolve_turnstile, s
     captcha_detected = _has_recaptcha_or_security_gate(target_page)
     if not captcha_detected:
         # Jika borang kata laluan belum kelihatan, minta VLM 512px periksa skrin secara visual
-        pass_probe = target_page.locator('#create-account-password, input[type="password"]').first
+        pass_probe, _ = _llm_selector(
+        target_page,
+        objective="Find the password input field for account creation",
+        context="Backblaze account setup page, need to enter new password",
+        fallback_selectors=['#create-account-password', 'input[type="password"]'],
+        element_name="password field (probe)"
+    )
         try:
             if not pass_probe.is_visible(timeout=2500):
                 vlm_rep = observer.inspect_setup_or_2fa_screen(target_page, stage_name=stage_tag)
@@ -280,18 +316,36 @@ def run_step02(page, activation_link: str, b2_password: str, human_delay, human_
     human_type(pass_input, b2_password)
     _fast_pause(0.35, 0.75)
 
-    confirm_input = target_page.locator('#create-account-reenter-password, input[type="password"]').nth(1)
+    confirm_input, _ = _llm_selector(
+        target_page,
+        objective="Find the confirm password input field (second password field)",
+        context="Backblaze account setup, need to re-enter password for confirmation",
+        fallback_selectors=['#create-account-reenter-password', 'input[type="password"]'],
+        element_name="confirm password field"
+    )
     if confirm_input.is_visible(timeout=2000):
         human_type(confirm_input, b2_password)
         _fast_pause(0.35, 0.75)
 
     # 2. Pilih Wilayah Storan US West (Fallback US East)
     try:
-        region_select = target_page.locator('#storage-region-select, .ant-select-selection-search-input, .ant-select-selector').first
+        region_select, _ = _llm_selector(
+        target_page,
+        objective="Find the region dropdown/select for bucket storage location",
+        context="Backblaze account setup, need to select US West region",
+        fallback_selectors=['#storage-region-select', '.ant-select-selection-search-input', '.ant-select-selector'],
+        element_name="region select"
+    )
         if region_select.is_visible(timeout=2500):
             _organic_move_and_click(target_page, region_select, lambda a, b: _fast_pause(0.25, 0.55))
             _fast_pause(0.4, 0.85)
-            us_west_option = target_page.locator('.ant-select-item-option-content:has-text("US West"), div[title*="US West" i]').first
+            us_west_option, _ = _llm_selector(
+                target_page,
+                objective="Find the US West option in the region dropdown",
+                context="Backblaze region dropdown open, need to click US West",
+                fallback_selectors=['.ant-select-item-option-content:has-text("US West")', 'div[title*="US West" i]'],
+                element_name="US West option"
+            )
             if us_west_option.is_visible(timeout=3000):
                 _organic_move_and_click(target_page, us_west_option, lambda a, b: _fast_pause(0.25, 0.5))
                 print("[✓] Wilayah US West dipilih.")
@@ -307,7 +361,13 @@ def run_step02(page, activation_link: str, b2_password: str, human_delay, human_
 
     # 3. Tandakan Checkbox Terma (Terms of Service) & sahkan berjaya ditanda
     print("[*] Menandakan persetujuan Terma Perkhidmatan...")
-    tos_checkbox = target_page.locator('.ant-checkbox-input, input[type="checkbox"]').first
+    tos_checkbox, _ = _llm_selector(
+        target_page,
+        objective="Find the Terms of Service checkbox",
+        context="Backblaze account setup, need to accept Terms of Service",
+        fallback_selectors=['.ant-checkbox-input', 'input[type="checkbox"]'],
+        element_name="TOS checkbox"
+    )
     try:
         if not tos_checkbox.is_checked():
             tos_checkbox.check(force=True)
@@ -315,7 +375,13 @@ def run_step02(page, activation_link: str, b2_password: str, human_delay, human_
         pass
     try:
         if not tos_checkbox.is_checked():
-            tos_label = target_page.locator('.ant-checkbox, label:has-text("Terms of Service")').first
+            tos_label, _ = _llm_selector(
+                target_page,
+                objective="Find the Terms of Service label to click",
+                context="Backblaze account setup, checkbox not directly clickable, click label instead",
+                fallback_selectors=['.ant-checkbox', 'label:has-text("Terms of Service")'],
+                element_name="TOS label"
+            )
             _organic_move_and_click(target_page, tos_label, lambda a, b: _fast_pause(0.25, 0.5))
     except Exception:
         pass
@@ -323,7 +389,13 @@ def run_step02(page, activation_link: str, b2_password: str, human_delay, human_
 
 
     # 4. Hantar Borang Create Account & sahkan peralihan halaman sebenar
-    create_btn = target_page.locator('button[type="submit"]:has-text("Create Account"), button:has-text("Create Account")').first
+    create_btn, _ = _llm_selector(
+        target_page,
+        objective="Find the Create Account submit button",
+        context="Backblaze account setup, all fields filled, need to submit form",
+        fallback_selectors=['button[type="submit"]:has-text("Create Account")', 'button:has-text("Create Account")'],
+        element_name="Create Account button"
+    )
     create_btn.wait_for(state="visible", timeout=8000)
     _organic_move_and_click(target_page, create_btn, lambda a, b: _fast_pause(0.3, 0.65))
 
