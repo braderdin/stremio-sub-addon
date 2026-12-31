@@ -75,7 +75,7 @@ def _human_bezier_click(page, locator) -> bool:
 
 
 def _llm_selector(page, objective: str, context: str, fallback_selectors: list, element_name: str):
-    """Get selector via LLM, fallback to hardcoded list. Always returns a Locator."""
+    """Get selector via LLM, fallback to hardcoded list. Raises if all fail."""
     print(f"[*] [LLM] Minta selector untuk {element_name}...")
     llm_selector, confidence, reasoning = llm_get_selector_sync(
         page, objective=objective, context=context, max_nodes=150
@@ -96,11 +96,12 @@ def _llm_selector(page, objective: str, context: str, fallback_selectors: list, 
             try:
                 loc = frame.locator(sel).first
                 if loc.is_visible(timeout=1000):
+                    print(f"[✓] [FALLBACK] {element_name}: {sel}")
                     return loc, frame
             except Exception:
                 continue
-    # Return a sentinel locator that will fail gracefully (never visible)
-    return page.locator("__llm_selector_not_found__"), page
+    # All failed - raise with context
+    raise Exception(f"[{element_name}] All selectors failed. LLM: {llm_selector} (conf: {confidence}), Fallbacks: {fallback_selectors}")
 
 
 def _solve_login_captcha_if_any(page, observer, resolve_turnstile, stage_tag: str) -> None:

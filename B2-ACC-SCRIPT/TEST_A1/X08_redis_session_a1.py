@@ -46,7 +46,7 @@ for p in [str(CURRENT_DIR), str(PARENT_DIR), str(ROOT_DIR), str(TEST_DIR)]:
 
 ENV_LOCAL_PATH = ROOT_DIR / ".env.local"
 FORCED_BROWSER_LOCALE = "en-US"
-REDIS_B2_SESSION_KEY = os.getenv("B2_V7_EDGE_REDIS_KEY", "b2:acc_script:v7:edge_state").strip()
+REDIS_B2_SESSION_KEY = os.getenv("B2_A1_EDGE_REDIS_KEY", "b2:acc_script:a1:edge_state").strip()
 
 
 def _load_root_env_local() -> None:

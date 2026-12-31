@@ -5,7 +5,7 @@
 # FUNGSI:
 #   1. Membuka Camoufox (geoip=True, locale='en-US') & halaman Cookie-Editor.
 #   2. Menyimpan JSON kuki (clipboard / live / paste / file) secara KEKAL
-#      (tanpa TTL) ke kunci Redis baharu: b2:acc_script:v7:camoufox_state.
+#      (tanpa TTL) ke kunci Redis baharu: b2:acc_script:a1:camoufox_state.
 # ==============================================================================
 
 from __future__ import annotations
@@ -41,8 +41,8 @@ b2_session = importlib.import_module("X08_redis_session_a1")
 FORCED_BROWSER_LOCALE: str = b2_session.FORCED_BROWSER_LOCALE
 
 CAMOUFOX_REDIS_KEY = os.getenv(
-    "B2_V7_CAMOUFOX_REDIS_KEY",
-    "b2:acc_script:v7:camoufox_state",
+    "B2_A1_CAMOUFOX_REDIS_KEY",
+    "b2:acc_script:a1:camoufox_state",
 ).strip()
 COOKIE_EDITOR_URL = "https://addons.mozilla.org/en-US/firefox/addon/cookie-editor/"
 

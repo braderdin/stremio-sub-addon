@@ -349,13 +349,13 @@ def _smart_logout_previous_account(context, page, prev_email: str = "") -> None:
 # -------------------------------------------------------------
 
 # ================= LLM ERROR RECOVERY HELPER =================
-async def _capture_axtree_for_llm(page, max_nodes: int = 150) -> dict:
-    """Capture AXTree for LLM analysis."""
+def _capture_axtree_for_llm(page, max_nodes: int = 150) -> dict:
+    """Capture AXTree for LLM analysis. SYNCHRONOUS."""
     try:
-        root = await page.query_selector("body")
+        root = page.query_selector("body")
         if not root:
             return {}
-        ax_tree = await page.accessibility.snapshot(root=root, interesting_only=True)
+        ax_tree = page.accessibility.snapshot(root=root, interesting_only=True)
         return _truncate_axtree(ax_tree, max_nodes)
     except Exception:
         return {}
@@ -379,25 +379,20 @@ def _truncate_axtree(node: dict, max_nodes: int, count: int = 0) -> dict:
     return filtered
 
 def _llm_decide_next_step(page, goal: str, history: list) -> dict:
-    """Call LLM to decide next action based on current page state."""
-    import asyncio, json
+    """Call LLM to decide next action based on current page state. SYNCHRONOUS."""
+    import json
     try:
-        # Capture AXTree
-        try:
-            loop = asyncio.get_event_loop()
-        except RuntimeError:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-        ax_tree = loop.run_until_complete(_capture_axtree_for_llm(page))
+        # Capture AXTree (synchronous)
+        ax_tree = _capture_axtree_for_llm(page)
         
         if not ax_tree:
             return {"action": "wait", "reason": "AXTree capture failed"}
         
         current_url = page.url or "unknown"
         ax_tree_json = json.dumps(ax_tree, ensure_ascii=False)
-        history_str = json.dumps(history[-5:], ensure_ascii=False)  # last 5 actions
+        history_str = json.dumps(history[-5:], ensure_ascii=False)
         
-        # Call LLM agent mode
+        # Call LLM agent mode (synchronous HTTP)
         result, _ = llm_agent("decide_next_step",
             goal=goal,
             current_url=current_url,

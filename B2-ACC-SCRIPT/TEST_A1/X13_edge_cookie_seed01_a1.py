@@ -6,7 +6,7 @@
 #   1. Membuka Microsoft Edge asli (stealth, locale='en-US') dengan sambungan
 #      Cookie-Editor dipramuat (--load-extension) & laman https://www.google.com/.
 #   2. Menyimpan JSON kuki (clipboard / live / paste) secara KEKAL (tanpa TTL)
-#      ke kunci Redis Edge sedia ada: b2:acc_script:v7:edge_state.
+#      ke kunci Redis Edge sedia ada: b2:acc_script:a1:edge_state.
 # ==============================================================================
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ TEMP_DIR: Path = b2_session.TEMP_DIR
 TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
 EDGE_REDIS_KEY: str = os.getenv(
-    "B2_V7_EDGE_REDIS_KEY",
+    "B2_A1_EDGE_REDIS_KEY",
     b2_session.REDIS_B2_SESSION_KEY,
 ).strip()
 EDGE_LINUX_BINARY = Path("/usr/bin/microsoft-edge")

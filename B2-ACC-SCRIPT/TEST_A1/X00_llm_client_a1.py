@@ -39,14 +39,14 @@ assert _MODEL_ID is not None
 
 
 # ================= DOM ANALYSIS HELPER =================
-async def capture_axtree(page, max_nodes: int = 200) -> dict:
-    """Capture accessibility tree from Playwright page, truncated to max_nodes."""
+def capture_axtree(page, max_nodes: int = 200) -> dict:
+    """Capture accessibility tree from Playwright page, truncated to max_nodes. SYNCHRONOUS."""
     try:
-        # Get root element (body)
-        root = await page.query_selector("body")
+        # Get root element (body) - use sync API
+        root = page.query_selector("body")
         if not root:
             return {}
-        ax_tree = await page.accessibility.snapshot(root=root, interesting_only=True)
+        ax_tree = page.accessibility.snapshot(root=root, interesting_only=True)
         return _truncate_axtree(ax_tree, max_nodes)
     except Exception:
         return {}
@@ -71,17 +71,17 @@ def _truncate_axtree(node: dict, max_nodes: int, count: int = 0) -> dict:
         filtered["children"] = new_children
     return filtered
 
-async def llm_get_selector(
+def llm_get_selector(
     page,
     objective: str,
     context: str = "",
     max_nodes: int = 150,
 ) -> tuple[str, float, str]:
     """
-    Capture AXTree, call LLM (agent mode) to get resilient selector.
+    Capture AXTree, call LLM (agent mode) to get resilient selector. SYNCHRONOUS.
     Returns: (selector, confidence, reasoning)
     """
-    ax_tree = await capture_axtree(page, max_nodes)
+    ax_tree = capture_axtree(page, max_nodes)
     if not ax_tree:
         return "", 0.0, "AXTree capture failed"
 
@@ -98,31 +98,8 @@ async def llm_get_selector(
     except Exception as e:
         return "", 0.0, f"LLM error: {e}"
 
-# Sync wrapper for non-async contexts (handles existing event loop)
-def llm_get_selector_sync(
-    page,
-    objective: str,
-    context: str = "",
-    max_nodes: int = 150,
-) -> tuple[str, float, str]:
-    """Sync wrapper - run async in existing or new event loop."""
-    import asyncio
-    try:
-        loop = asyncio.get_running_loop()
-        # If loop is running, we can't use run_until_complete
-        # Create a task and run it in a new thread with its own loop
-        import concurrent.futures
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(asyncio.run, llm_get_selector(page, objective, context, max_nodes))
-            return future.result(timeout=60)
-    except RuntimeError:
-        # No running loop, safe to create new one
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            return loop.run_until_complete(llm_get_selector(page, objective, context, max_nodes))
-        finally:
-            loop.close()
+# Sync wrapper - now just alias since llm_get_selector is synchronous
+llm_get_selector_sync = llm_get_selector
 
 # ================= PROMPT LOADER =================
 def _load_prompt(name: str) -> str:
