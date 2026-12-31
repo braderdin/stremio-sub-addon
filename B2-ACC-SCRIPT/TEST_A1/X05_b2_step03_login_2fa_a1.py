@@ -165,14 +165,8 @@ def run_step03(page, target_email: str, b2_password: str, email_handler, human_d
     dismiss_cookie_banner_smart(page)
     resolve_turnstile(page)
 
-    # 1. Pastikan medan emel diisi dengan tepat
-    email_field, _ = _llm_selector(
-        page,
-        objective="Find the email input field on Backblaze sign-in page",
-        context="Backblaze user_signin.htm, need email field",
-        fallback_selectors=['#email-field:visible', 'input[name="email-field"]:visible', 'input[type="email"]:visible'],
-        element_name="email field"
-    )
+    # 1. Pastikan medan emel diisi dengan tepat (Hardcoded selector seperti V7 - pantas & stabil)
+    email_field = page.locator('#email-field:visible, input[name="email-field"]:visible, input[type="email"]:visible').first
     if email_field and email_field.is_visible(timeout=8000):
         val = (email_field.input_value() or "").strip()
         if not val or target_email.lower() not in val.lower():
@@ -193,21 +187,9 @@ def run_step03(page, target_email: str, b2_password: str, email_handler, human_d
             time.sleep(0.25)
         return False
 
-    # 2. Klik Butang 'Next' dengan pengesahan peralihan pantas ke kotak kata laluan
-    pass_field, _ = _llm_selector(
-        page,
-        objective="Find the password input field on Backblaze sign-in page",
-        context="Backblaze sign-in, after email, need password field",
-        fallback_selectors=['input[type="password"]:not(.hidden-password-field):visible', 'input#password-field:visible', 'input[name*="password" i]:visible'],
-        element_name="password field"
-    )
-    next_btn, _ = _llm_selector(
-        page,
-        objective="Find the Next button on Backblaze sign-in page",
-        context="Backblaze sign-in, email filled, need to click Next",
-        fallback_selectors=['button:visible:has-text("Next")', '#submit-button:visible', 'input[type="submit"]:visible'],
-        element_name="Next button"
-    )
+    # 2. Klik Butang 'Next' dengan pengesahan peralihan pantas ke kotak kata laluan (Hardcoded selector seperti V7)
+    pass_field = page.locator('input[type="password"]:not(.hidden-password-field):visible, input#password-field:visible, input[name*="password" i]:visible').first
+    next_btn = page.locator('button:visible:has-text("Next"), #submit-button:visible, input[type="submit"]:visible').first
 
     if not pass_field.is_visible(timeout=400) and next_btn.is_visible(timeout=4000):
         print("[*] Mengklik butang 'Next'...")
@@ -235,37 +217,19 @@ def run_step03(page, target_email: str, b2_password: str, email_handler, human_d
     human_type(pass_field, b2_password)
     _smart_pause(0.35, 0.75)
 
-    # 4. Klik Log Masuk (Sign In) & kesan kotak 2FA atau papan pemuka segera
-    signin_btn, _ = _llm_selector(
-        page,
-        objective="Find the Sign In button on Backblaze sign-in page",
-        context="Backblaze sign-in, password filled, need to click Sign In",
-        fallback_selectors=['button:visible:has-text("Sign in")', 'button:visible:has-text("Sign In")', '#submit-button:visible'],
-        element_name="Sign In button"
-    )
+    # 4. Klik Log Masuk (Sign In) & kesan kotak 2FA atau papan pemuka segera (Hardcoded selector seperti V7)
+    signin_btn = page.locator('button:visible:has-text("Sign in"), button:visible:has-text("Sign In"), #submit-button:visible').first
     print("[*] Mengklik butang 'Sign In'...")
     _human_bezier_click(page, signin_btn)
-    code_probe, _ = _llm_selector(
-        page,
-        objective="Find the 2FA verification code input field",
-        context="Backblaze 2FA screen, need OTP input field",
-        fallback_selectors=['input[name="code"]:visible', 'input[id*="code" i]:visible', 'input[autocomplete="one-time-code"]:visible'],
-        element_name="2FA code field (probe)"
-    )
+    code_probe = page.locator('input[name="code"]:visible, input[id*="code" i]:visible, input[autocomplete="one-time-code"]:visible').first
     _wait_dom_ready_poll(
         lambda: code_probe.is_visible(timeout=150) or ("b2_buckets.htm" in str(page.url or "").lower()),
         max_wait_s=6.5,
     )
 
-    # 5. Tunggu Kotak Input Kod 2FA Muncul di Skrin SEBELUM Meminta OTP dari Gmail
+    # 5. Tunggu Kotak Input Kod 2FA Muncul di Skrin SEBELUM Meminta OTP dari Gmail (Hardcoded selector seperti V7)
     print("[*] Menunggu kotak input kod 2FA muncul di skrin...")
-    code_field, _ = _llm_selector(
-        page,
-        objective="Find the 2FA verification code input field",
-        context="Backblaze 2FA screen, need OTP input field",
-        fallback_selectors=['input[name="code"]:visible', 'input[id*="code" i]:visible', 'input[autocomplete="one-time-code"]:visible'],
-        element_name="2FA code field"
-    )
+    code_field = page.locator('input[name="code"]:visible, input[id*="code" i]:visible, input[autocomplete="one-time-code"]:visible').first
     try:
         code_field.wait_for(state="visible", timeout=15000)
     except Exception:
@@ -285,25 +249,13 @@ def run_step03(page, target_email: str, b2_password: str, email_handler, human_d
     _smart_pause(0.8, 1.8)
 
     try:
-        trust_chk, _ = _llm_selector(
-            page,
-            objective="Find the 'Trust this device' or 'Remember me' checkbox",
-            context="Backblaze 2FA screen, after code entry, optional trust checkbox",
-            fallback_selectors=['input[type="checkbox"]:visible', '.toggle:visible'],
-            element_name="trust checkbox"
-        )
+        trust_chk = page.locator('input[type="checkbox"]:visible, .toggle:visible').first
         if trust_chk.is_visible(timeout=1500):
             trust_chk.check(force=True)
     except Exception:
         pass
 
-    enter_code_btn, _ = _llm_selector(
-        page,
-        objective="Find the Enter Code / Submit button for 2FA",
-        context="Backblaze 2FA screen, code entered, need to submit",
-        fallback_selectors=['button:visible:has-text("Enter Code")', 'input[value="Enter Code"]:visible'],
-        element_name="Enter Code button"
-    )
+    enter_code_btn = page.locator('button:visible:has-text("Enter Code"), input[value="Enter Code"]:visible').first
     _human_bezier_click(page, enter_code_btn)
 
     # 7. Tunggu sehingga tiba di papan pemuka bucket
