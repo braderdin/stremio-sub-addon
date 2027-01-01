@@ -148612,6 +148612,10 @@
     "title": "Focker-In-Law",
     "year": "2026",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148620,6 +148624,10 @@
     "title": "Million Dollar Baby",
     "year": "2005",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148628,6 +148636,10 @@
     "title": "A Christmas Carol",
     "year": "1999",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148636,6 +148648,10 @@
     "title": "Meet Me in St. Louis",
     "year": "1944",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148644,6 +148660,10 @@
     "title": "Superman II",
     "year": "1981",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148652,6 +148672,10 @@
     "title": "Chicken Run: Dawn of the Nugget",
     "year": "2023",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148660,6 +148684,10 @@
     "title": "Supernova",
     "year": "2021",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148668,6 +148696,10 @@
     "title": "Breakfast at Tiffany's",
     "year": "1961",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148676,6 +148708,10 @@
     "title": "Swiss Army Man",
     "year": "2016",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148684,6 +148720,10 @@
     "title": "The Incomer",
     "year": "2026",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148692,6 +148732,10 @@
     "title": "Anatomy of a Murder",
     "year": "1959",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148700,6 +148744,10 @@
     "title": "Mr. Jones",
     "year": "2019",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148708,6 +148756,10 @@
     "title": "Rose",
     "year": "2026",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148716,6 +148768,10 @@
     "title": "The General",
     "year": "1927",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
@@ -148724,19 +148780,91 @@
     "title": "The Big Country",
     "year": "1958",
     "type": "movie",
+    "series_id": "",
+    "episode_title": "",
+    "season": null,
+    "episode": null,
     "source": "cinemeta_standard",
     "added_at": "2026-12-31 10:29:39"
   },
   "tt11041332:0:6": {
     "imdb_id": "tt11041332:0:6",
-    "series_id": "tt11041332",
     "title": "Yellowjackets",
+    "year": "2021",
+    "type": "series",
+    "series_id": "tt11041332",
     "episode_title": "Tawny Cypress on the Symbol | Yellowjackets: Homecoming",
     "season": 0,
     "episode": 6,
-    "year": "2021",
-    "type": "series",
     "source": "cinemeta_episode_meta",
     "added_at": "2026-12-31 10:29:39"
+  },
+  "tt7959026": {
+    "imdb_id": "tt7959026",
+    "title": "The Mule",
+    "year": "2018",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2027-01-01 10:53:35"
+  },
+  "tt0118548": {
+    "imdb_id": "tt0118548",
+    "title": "Absolute Power",
+    "year": "1997",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2027-01-01 10:53:35"
+  },
+  "tt7740496": {
+    "imdb_id": "tt7740496",
+    "title": "Nightmare Alley",
+    "year": "2021",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2027-01-01 10:53:35"
+  },
+  "tt27541205": {
+    "imdb_id": "tt27541205",
+    "title": "Queen at Sea",
+    "year": "2026",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2027-01-01 10:53:35"
+  },
+  "tt0824747": {
+    "imdb_id": "tt0824747",
+    "title": "Changeling",
+    "year": "2008",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2027-01-01 10:53:35"
+  },
+  "tt6911608": {
+    "imdb_id": "tt6911608",
+    "title": "Mamma Mia! Here We Go Again",
+    "year": "2018",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2027-01-01 10:53:35"
+  },
+  "tt10243672": {
+    "imdb_id": "tt10243672",
+    "title": "Joy",
+    "year": "2024",
+    "type": "movie",
+    "source": "cinemeta_standard",
+    "added_at": "2027-01-01 10:53:35"
+  },
+  "tt36843594:2:1": {
+    "imdb_id": "tt36843594:2:1",
+    "series_id": "tt36843594",
+    "title": "Dig",
+    "episode_title": "TBA",
+    "season": 2,
+    "episode": 1,
+    "year": "2026",
+    "type": "series",
+    "source": "cinemeta_episode_meta",
+    "added_at": "2027-01-01 10:53:35"
   }
 }
