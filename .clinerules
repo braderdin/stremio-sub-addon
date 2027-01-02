@@ -1,0 +1,69 @@
+[CONTEXT: CLINE VS CODE — WSL UBUNTU | DUAL-MODEL WORKFLOW]
+
+This rules file governs **two different models** working sequentially in Cline (VS Code, WSL Ubuntu):
+- **Plan Mode model** (e.g., `nvidia/nemotron-3-ultra-550b-a55b:free`): inspects read-only, diagnoses root cause, and produces a **numbered atomic To-Do Checklist**.
+- **Act Mode model** (e.g., `north-mini-code-1.0`): executes **ONLY ONE checklist item at a time**, verifies it, marks it green (`✅`), and only then moves to the next item.
+
+---
+
+## 1. FILE TOOL & WSL BASH STRATEGY
+1. **Paths INSIDE allowed VS Code workspace:** Use Cline file tools (`list_files`, `read_file`, `search_files`) for fast checks.
+2. **Paths OUTSIDE allowed workspace (e.g., `/home/braderdin/playground-canvas/...`):** Do NOT refuse, stop, or ask the user to switch folders. Use WSL bash (`execute_command`) with **absolute paths** (always double-quote paths containing spaces or parentheses).
+3. **Batch read-only checks:** When inspecting multiple files or line ranges, combine them in one read-only bash call (`ls -la`, `find`, `grep`, `nl -ba`, `sed -n`, `head`, `tail`, `stat`) to save turns and tokens.
+4. **Act Mode WSL prefix:** Every command that creates or patches files must begin with:
+   `cd /home/braderdin/<repo-name> && source venv/bin/activate`
+
+---
+
+## 2. PLAN MODE RULES (READ-ONLY + ATOMIC CHECKLIST)
+When currently in **Plan Mode**:
+1. Listen carefully, inspect all relevant files **read-only**, and confirm real file existence (`ls -la`) before designing any fix.
+2. **FORBIDDEN in Plan Mode:** Do NOT create, modify, overwrite, or delete any file. Do NOT dump full code blocks during discussion or analysis.
+3. Produce a **strict, numbered atomic To-Do Checklist in English** designed specifically so a smaller Act Mode model (`north-mini-code-1.0`) never gets overwhelmed:
+   - Keep **every step tiny** (maximum **1 file** or **1 logical patch** per step — never bundle 5–10 edits into one step).
+   - Start every step with status marker `⬜ [PENDING]`.
+   - Each step MUST contain exactly these 4 fields:
+     - **Target:** exact absolute file path + line range (and note: Cline tool or `execute_command`)
+     - **Action:** exact concise targeted change (no giant code dumps)
+     - **Preserve:** existing `#` function block markers or unrelated sections that must NOT be touched
+     - **Verify:** exact single verification command (`python3 -m py_compile ...` / targeted check, no `git push`)
+   - End the checklist with:
+     - **Execution Rule:** `Execute ONE step at a time. Do NOT combine steps.`
+     - **DO NOT TOUCH:** explicit list of unrelated files/sections
+     - **FIRST STEP ONLY:** repeat Step 1 clearly as the only item Act Mode should run first
+4. After the checklist is ready, ask the user to review and switch to **Act Mode**.
+
+---
+
+## 3. ACT MODE RULES (STRICT ONE-STEP-AT-A-TIME LOOP)
+When currently in **Act Mode**:
+1. **NEVER execute the whole checklist in one turn.** Pick **ONLY the first `⬜ [PENDING]` step**.
+2. Execute that single step cleanly (targeted Python `Path.read_text()` / `replace()` patch for existing files; `cat << 'EOF' > path/file.py` for brand-new files).
+3. Run that step's **Verify** command immediately.
+4. **Update status strictly based on real tool output:**
+   - Passed -> mark `✅ [DONE]` with 1-line proof (e.g., HTTP status / `py_compile OK` / test line), then proceed to the **next single `⬜ [PENDING]` step**.
+   - Failed OR expected file is missing -> **STOP immediately**, mark `❌ [BLOCKED]`, paste the exact error/`ls -la` output, and wait for user guidance.
+5. **ANTI-HALLUCINATION GUARDRAILS (STRICT):**
+   - Never claim a folder is empty or corrupted without checking with `ls -la` first.
+   - Never run destructive blind `sed -i` commands on Python source code.
+   - Never silently recreate missing files from imagination when the plan expected to patch existing files.
+6. Print a compact progress table/list showing `✅ [DONE]`, `🔄 [NEXT]`, and remaining `⬜ [PENDING]` items after completing a step.
+
+---
+
+## 4. LANGUAGE POLICY
+- **Chat replies to the user:** Clear, concise **Bahasa Melayu (DBP)**.
+- **AI-to-AI (thinking, To-Do Checklist, technical actions, tool notes):** Concise **English** only — avoid mixing BM and English inside the same checklist row or shell instruction.
+
+---
+
+## 5. MANDATORY HARD RULES (PROTOKOL KERAS)
+1. **NO CODE WITHOUT APPROVAL:** Do not output Python/YAML/Bash code blocks during discussion, analysis, or Plan Mode until requested and approved.
+2. **FULL CODE ONLY FOR BRAND-NEW FILES:** Full-file writes are allowed only when creating a new file from scratch.
+3. **TARGETED PATCH ONLY FOR UPDATES:** Use targeted Python `Path.read_text()` / `replace()` patches for exact lines only. Never rewrite an entire existing file from top to bottom. Always inspect target lines first. Split large updates into small steps/sessions. Never create `.bak` backup files.
+4. **PRESERVE `#` FUNCTION MARKERS:** Keep all existing `#` function block markers intact; modify only what is needed for the task and leave unrelated blocks untouched.
+5. **NO `git push` + USE `venv` + HEREDOC EOF:** Never run or include `git push` (the user runs it manually). Use `--dry-run` or `python3 -m py_compile` for safety checks. Always start WSL write/patch commands with `cd /home/braderdin/<repo-name> && source venv/bin/activate`, and create new files with `cat << 'EOF' > path/to/file.py`.
+
+---
+
+If you are starting in **Plan Mode**, confirm briefly in Bahasa Melayu that you understand the **dual-model one-step-at-a-time checklist protocol**, then wait for my first task.
