@@ -36,6 +36,33 @@ FORCED_BROWSER_LOCALE = b2_session.FORCED_BROWSER_LOCALE
 
 
 # -------------------------------------------------------------
+# Helper: Validasi fail MP3 (header ID3 / MPEG frame sync)
+# -------------------------------------------------------------
+def _is_valid_mp3(filepath: str, min_size_bytes: int = 1024) -> bool:
+    """Semak sama ada fail MP3 sah dengan signature ID3 atau MPEG frame sync."""
+    try:
+        if not os.path.exists(filepath):
+            return False
+        size = os.path.getsize(filepath)
+        if size < min_size_bytes:
+            return False
+        with open(filepath, "rb") as f:
+            header = f.read(10)
+        # ID3v2 header: "ID3"
+        if header[:3] == b"ID3":
+            return True
+        # MPEG frame sync: 0xFF 0xFB/0xF3/0xF2 (layer 3, no CRC)
+        if len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xE0) == 0xE0:
+            return True
+        # Sometimes MP3 starts without ID3, check first 4 bytes for sync
+        if len(header) >= 4 and header[0] == 0xFF and (header[1] & 0xF0) == 0xF0:
+            return True
+        return False
+    except Exception:
+        return False
+
+
+# -------------------------------------------------------------
 # Ritme Manusiawi & Pengendalian Input Emel Presisi
 # -------------------------------------------------------------
 def human_delay(min_s: float = 1.5, max_s: float = 4.5):
@@ -332,12 +359,15 @@ def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 
 
             dos_err = bframe.locator(".rc-doscaptcha-header, .rc-audiochallenge-error-message").first
             if dos_err.is_visible(timeout=1500):
-                print("[!] Google mengehadkan audio ('automated queries'). Bertenang seketika...")
-                human_delay(5.0, 8.0)
+                print("[!] Google mengehadkan audio ('automated queries'). Bertenang seketika dengan exponential backoff...")
+                # Exponential backoff: 10s, 20s, 30s untuk percubaan 1, 2, 3
+                backoff_time = 10.0 * attempt + random.uniform(5, 10)
+                print(f"[*] Menunggu {backoff_time:.1f}s sebelum reload challenge...")
+                time.sleep(backoff_time)
                 reload_btn = bframe.locator("#recaptcha-reload-button").first
                 if reload_btn.is_visible(timeout=2000):
                     reload_btn.click(force=True)
-                    human_delay(1.5, 3.0)
+                    human_delay(2.0, 4.0)
                 continue
 
             # 5. Tunggu 1-3 saat sebelum muat turun audio MP3
@@ -354,29 +384,117 @@ def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 
                     audio_url = audio_src.get_attribute("src")
 
             if audio_url:
-                print("[+] Memuat turun audio MP3 dan menukar ke format WAV...")
+                print("[+] Memuat turun audio MP3 dan menukar ke format WAV (dengan validasi & retry)...")
                 temp_dir = tempfile.gettempdir()
                 mp3_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.mp3")
                 wav_file = os.path.join(temp_dir, f"cap_{random.randint(1000, 9999)}.wav")
 
+                # Ambil cookies dari browser context untuk download yang sah
+                browser_cookies = {}
                 try:
-                    req = urllib.request.Request(
-                        audio_url,
-                        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-                    )
-                    with urllib.request.urlopen(req) as resp, open(mp3_file, "wb") as f_out:
-                        f_out.write(resp.read())
+                    for c in page.context.cookies():
+                        if "google.com" in c.get("domain", "") or "recaptcha.net" in c.get("domain", ""):
+                            browser_cookies[c["name"]] = c["value"]
+                except Exception:
+                    pass
 
-                    sound = pydub.AudioSegment.from_mp3(mp3_file)
-                    sound.export(wav_file, format="wav")
+                # Retry loop: 3 percubaan dengan exponential backoff
+                download_ok = False
+                transcribed_text = None
+                for dl_attempt in range(1, 4):
+                    try:
+                        import httpx
+                        headers = {
+                            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+                            "Accept": "audio/mpeg,audio/*,*/*;q=0.9",
+                            "Referer": "https://www.google.com/recaptcha/",
+                        }
+                        with httpx.Client(cookies=browser_cookies, headers=headers, timeout=30.0, follow_redirects=True) as client:
+                            resp = client.get(audio_url)
+                            # Handle rate limit (429) and forbidden (403) with specific backoff
+                            if resp.status_code in (429, 403):
+                                raise ValueError(f"Rate limited or forbidden (HTTP {resp.status_code})")
+                            resp.raise_for_status()
+                            content_type = resp.headers.get("content-type", "").lower()
+                            if "html" in content_type or "text" in content_type:
+                                raise ValueError(f"Server returned HTML/text instead of audio: {content_type}")
+                            with open(mp3_file, "wb") as f_out:
+                                f_out.write(resp.content)
 
-                    recognizer = speech_recognition.Recognizer()
-                    with speech_recognition.AudioFile(wav_file) as src:
-                        audio_data = recognizer.record(src)
-                        transcribed_text = recognizer.recognize_google(audio_data)  # type: ignore[attr-defined]
+                        # Validasi fail MP3
+                        if not _is_valid_mp3(mp3_file):
+                            raise ValueError("Downloaded file is not a valid MP3 (invalid header/size)")
 
-                    print(f"[✓] Teks audio berjaya dikesan: '{transcribed_text}'")
+                        # Convert ke WAV
+                        sound = pydub.AudioSegment.from_mp3(mp3_file)
+                        sound.export(wav_file, format="wav")
 
+                        # Speech recognition
+                        recognizer = speech_recognition.Recognizer()
+                        with speech_recognition.AudioFile(wav_file) as src:
+                            audio_data = recognizer.record(src)
+                            transcribed_text = recognizer.recognize_google(audio_data)  # type: ignore[attr-defined]
+
+                        print(f"[✓] Teks audio berjaya dikesan: '{transcribed_text}'")
+                        download_ok = True
+                        break
+
+                    except Exception as dl_exc:
+                        print(f"[!] Percubaan muat turun #{dl_attempt}/3 gagal: {dl_exc}")
+                        if dl_attempt < 3:
+                            wait_time = 2 ** dl_attempt + random.uniform(1, 3)  # 3s, 5s, 9s
+                            print(f"[*] Menunggu {wait_time:.1f}s sebelum retry...")
+                            time.sleep(wait_time)
+                        # Cleanup failed file
+                        for fpath in (mp3_file, wav_file):
+                            if os.path.exists(fpath):
+                                try:
+                                    os.remove(fpath)
+                                except Exception:
+                                    pass
+
+                if not download_ok or not transcribed_text:
+                    print("[!] Semua percubaan muat turun audio gagal. Akan cuba fallback image challenge...")
+                    # Cleanup
+                    for fpath in (mp3_file, wav_file):
+                        if os.path.exists(fpath):
+                            try:
+                                os.remove(fpath)
+                            except Exception:
+                                pass
+                    # Fallback ke image challenge
+                    print("[*] [FALLBACK] Mencuba selesaikan image challenge...")
+                    try:
+                        # Cari petak gambar (rc-imageselect-tile)
+                        tiles = bframe.locator("td.rc-imageselect-tile")
+                        tile_count = tiles.count()
+                        if tile_count > 0:
+                            print(f"[*] [FALLBACK] Ditemui {tile_count} petak gambar. Memilih 2-3 petak secara rawak...")
+                            pick_n = min(tile_count, random.randint(2, 3))
+                            chosen_tiles = random.sample(range(tile_count), pick_n)
+                            for t_idx in chosen_tiles:
+                                try:
+                                    t_loc = tiles.nth(t_idx)
+                                    if t_loc.is_visible(timeout=1000):
+                                        t_loc.click(force=True)
+                                        time.sleep(random.uniform(0.3, 0.7))
+                                except Exception:
+                                    continue
+                            # Klik Verify
+                            verify_btn = bframe.locator("#recaptcha-verify-button").first
+                            if verify_btn.is_visible(timeout=3000):
+                                print("[*] [FALLBACK] Menekan butang Verify...")
+                                verify_btn.click(force=True)
+                                human_delay(2.0, 3.5)
+                                # Verifikasi dengan VLM
+                                if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
+                                    print("[✓] [FALLBACK] Image challenge berjaya diselesaikan!")
+                                    return True
+                        else:
+                            print("[!] [FALLBACK] Tiada petak gambar ditemui.")
+                    except Exception as fb_exc:
+                        print(f"[!] [FALLBACK] Image challenge gagal: {fb_exc}")
+                else:
                     # 6. Tunggu 1-3 saat lagi sebelum menaip & Verify
                     print("[*] Menunggu 1-3 saat sebelum menaip jawapan audio...")
                     human_delay(1.0, 3.0)
@@ -391,11 +509,13 @@ def solve_captcha_target(page, target_mode: str = "signup", max_attempts: int = 
                         # 7. Terus snapshot & teliti guna VLM: jika sudah hilang, berhenti serta-merta
                         if _verify_captcha_cleared_with_vlm(page, target_mode, attempt):
                             return True
-                finally:
-                    if os.path.exists(mp3_file):
-                        os.remove(mp3_file)
-                    if os.path.exists(wav_file):
-                        os.remove(wav_file)
+                    # Cleanup berjaya
+                    for fpath in (mp3_file, wav_file):
+                        if os.path.exists(fpath):
+                            try:
+                                os.remove(fpath)
+                            except Exception:
+                                pass
         except Exception as ae:
             print(f"[*] Info percubaan audio: {ae}")
 
